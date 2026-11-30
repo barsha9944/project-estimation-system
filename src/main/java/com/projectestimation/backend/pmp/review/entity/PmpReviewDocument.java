@@ -21,9 +21,8 @@ public class PmpReviewDocument {
     @Column(nullable = false)
     private String status = "PENDING";
 
-    @Lob
-    @Column(name = "document_content")
-    private String documentContent;
+    @Column(name = "file_path", length = 1000)
+    private String filePath;
 
     @Column(name = "generated_at")
     private LocalDateTime generatedAt;
@@ -47,9 +46,12 @@ public class PmpReviewDocument {
     public String getStatus() { return status; }
     public void setStatus(String value) { status = value; }
 
-    public String getDocumentContent() { return documentContent; }
-    public void setDocumentContent(String value) {
-        documentContent = value;
+    public String getFilePath() {
+        return filePath;
+    }
+
+    public void setFilePath(String value) {
+        filePath = value;
     }
 
     public LocalDateTime getGeneratedAt() { return generatedAt; }

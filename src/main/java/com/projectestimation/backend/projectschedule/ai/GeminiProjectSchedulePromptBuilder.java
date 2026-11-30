@@ -181,6 +181,8 @@ SPRINT PLANNING RULES
 18. Never combine a use-case implementation task with
     SIT, UAT or Project Closure.
     MANDATORY TASK NAMING AND STRUCTURE RULES
+    
+    19. Task breakdown must not show Working days 0 , Example 30-04-2026 -30-04-2026 = 1 day
 
 Generate tasks in this exact order:
 
