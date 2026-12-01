@@ -10,12 +10,12 @@ import com.projectestimation.backend.projectmetrics.model.ProjectMetricsSprint;
 public interface ProjectMetricsSprintRepository
         extends JpaRepository<ProjectMetricsSprint, Long> {
 	
-	@Modifying
-    @Query("""
-        DELETE FROM ProjectMetricsSprint s
-        WHERE s.projectMetrics.id = :projectMetricsId
-    """)
-    int deleteByProjectMetricsId(
-            @Param("projectMetricsId") Long projectMetricsId
-    );
+	@Modifying(flushAutomatically = true)
+	@Query("""
+	    DELETE FROM ProjectMetricsSprint s
+	    WHERE s.projectMetrics.id = :projectMetricsId
+	""")
+	int deleteByProjectMetricsId(
+	        @Param("projectMetricsId") Long projectMetricsId
+	);
 }

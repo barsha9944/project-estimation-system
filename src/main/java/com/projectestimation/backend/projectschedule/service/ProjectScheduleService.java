@@ -150,6 +150,13 @@ public class ProjectScheduleService {
 		    );
 		}
 
+		// Delete existing Project Metrics before deleting schedule tasks
+		// because ProjectMetricsSprint references ProjectScheduleTask.
+		deleteExistingProjectMetrics(opportunityId);
+
+		projectMetricsSprintRepository.flush();
+		projectMetricsRepository.flush();
+		
 		// Remove the previous schedule tasks before regenerating.
 		ProjectSchedule existingSchedule = projectScheduleRepository
 		        .findByOpportunityIdWithTasks(opportunityId)
@@ -342,6 +349,14 @@ return response;
 		Set<String> processedTaskNames = new HashSet<>();
 
 		for (SaveProjectScheduleTaskRequest taskRequest : request.getTasks()) {
+			
+			System.out.println("========== SAVE TASK DATE DEBUG ==========");
+			System.out.println("Task: " + taskRequest.getTaskName());
+			System.out.println("Planned Start: " + taskRequest.getPlannedStartDate());
+			System.out.println("Planned End: " + taskRequest.getPlannedEndDate());
+			System.out.println("Actual Start: " + taskRequest.getActualStartDate());
+			System.out.println("Actual End: " + taskRequest.getActualEndDate());
+			System.out.println("==========================================");
 
 		    if (taskRequest.getTaskName() == null
 		            || taskRequest.getTaskName().isBlank()) {
@@ -363,7 +378,12 @@ return response;
 		    task.setSequence(taskRequest.getSequence());
 		    task.setSprintNumber(taskRequest.getSprintNumber());
 		    task.setTaskName(taskName);
-		    task.setDuration(taskRequest.getDuration());
+		    task.setDuration(
+		    	    calculateWorkingDays(
+		    	        taskRequest.getPlannedStartDate(),
+		    	        taskRequest.getPlannedEndDate()
+		    	    )
+		    	);
 		    task.setPlannedStartDate(taskRequest.getPlannedStartDate());
 		    task.setPlannedEndDate(taskRequest.getPlannedEndDate());
 		    task.setActualStartDate(
@@ -753,9 +773,11 @@ return response;
     response.setPredecessor(breakdown.getPredecessor());
 
     response.setActualDuration(
-            ChronoUnit.DAYS.between(
-                    breakdown.getActualStartDate(),
-                    breakdown.getActualEndDate()) + 1);
+    	    (long) calculateWorkingDays(
+    	        breakdown.getActualStartDate(),
+    	        breakdown.getActualEndDate()
+    	    )
+    	);
 
     return response;
 }
@@ -1077,20 +1099,33 @@ return response;
 	
 	private void deleteExistingProjectMetrics(Long opportunityId) {
 
-		ProjectMetrics metrics = projectMetricsRepository.findByOpportunityId(opportunityId).orElse(null);
+    ProjectMetrics metrics = projectMetricsRepository
+            .findByOpportunityId(opportunityId)
+            .orElse(null);
 
-		if (metrics == null) {
-			return;
-		}
+    if (metrics == null) {
+        return;
+    }
 
-		Long projectMetricsId = metrics.getId();
+    Long projectMetricsId = metrics.getId();
 
-		// FIRST: delete child sprint rows
-		projectMetricsSprintRepository.deleteByProjectMetricsId(projectMetricsId);
+    // Delete child sprint rows first.
+    int deletedRows = projectMetricsSprintRepository
+            .deleteByProjectMetricsId(projectMetricsId);
 
-		// THEN: delete parent project metrics row
-		projectMetricsRepository.deleteByOpportunityId(opportunityId);
-	}
+    log.info(
+            "Deleted {} ProjectMetricsSprint rows for ProjectMetrics ID {}",
+            deletedRows,
+            projectMetricsId
+    );
+
+    projectMetricsSprintRepository.flush();
+
+    // Delete parent metrics only after child rows are deleted.
+    projectMetricsRepository.deleteByOpportunityId(opportunityId);
+
+    projectMetricsRepository.flush();
+}
 
 	
 
@@ -1219,9 +1254,25 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 						if (pb.getActivityName() == null) continue;
 						ProjectScheduleTaskBreakdown existingBd = breakdownByName.get(pb.getActivityName().trim().toLowerCase());
 						if (existingBd != null) {
-							if (pb.getPlannedStartDate() != null) existingBd.setPlannedStartDate(pb.getPlannedStartDate());
-							if (pb.getPlannedEndDate() != null) existingBd.setPlannedEndDate(pb.getPlannedEndDate());
-							if (pb.getDuration() != null) existingBd.setDuration(pb.getDuration());
+							LocalDate plannedStart = pb.getPlannedStartDate() != null
+							        ? pb.getPlannedStartDate()
+							        : existingBd.getPlannedStartDate();
+
+							LocalDate plannedEnd = pb.getPlannedEndDate() != null
+							        ? pb.getPlannedEndDate()
+							        : existingBd.getPlannedEndDate();
+
+							if (pb.getPlannedStartDate() != null) {
+							    existingBd.setPlannedStartDate(pb.getPlannedStartDate());
+							}
+
+							if (pb.getPlannedEndDate() != null) {
+							    existingBd.setPlannedEndDate(pb.getPlannedEndDate());
+							}
+
+							existingBd.setDuration(
+							        calculateWorkingDays(plannedStart, plannedEnd)
+							);
 							if (pb.getActualStartDate() != null) existingBd.setActualStartDate(pb.getActualStartDate());
 							if (pb.getActualEndDate() != null) existingBd.setActualEndDate(pb.getActualEndDate());
 							if (pb.getStatus() != null) existingBd.setStatus(pb.getStatus());
@@ -1272,7 +1323,12 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 			}
 
 			breakdown.setActivityName(cleanName);
-			breakdown.setDuration(breakdownRequest.getDuration());
+			breakdown.setDuration(
+				    calculateWorkingDays(
+				        breakdownRequest.getPlannedStartDate(),
+				        breakdownRequest.getPlannedEndDate()
+				    )
+				);
 			breakdown.setPlannedStartDate(breakdownRequest.getPlannedStartDate());
 			breakdown.setPlannedEndDate(breakdownRequest.getPlannedEndDate());
 			breakdown.setStatus(breakdownRequest.getStatus());
@@ -1299,5 +1355,35 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 
 		projectScheduleTaskRepository.save(savedTask);
 	}
+
+
+private int calculateWorkingDays(
+        LocalDate startDate,
+        LocalDate endDate) {
+
+    if (startDate == null
+            || endDate == null
+            || endDate.isBefore(startDate)) {
+        return 0;
+    }
+
+    int workingDays = 0;
+
+    LocalDate date = startDate;
+
+    while (!date.isAfter(endDate)) {
+
+        DayOfWeek day = date.getDayOfWeek();
+
+        if (day != DayOfWeek.SATURDAY
+                && day != DayOfWeek.SUNDAY) {
+            workingDays++;
+        }
+
+        date = date.plusDays(1);
+    }
+
+    return workingDays;
+}
 
 }

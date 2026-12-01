@@ -459,6 +459,7 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 	            "Quality/Review",
 	            "Quality/CAR",
 	            "Quality/DAR",
+	            "Quality/QPM",
 
 	            "Baseline/SRS",
 	            "Baseline/SDD",

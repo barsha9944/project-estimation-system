@@ -131,58 +131,60 @@ INSTRUCTIONS
 
 SPRINT PLANNING RULES
 
-1. A sprint represents 21 working days.
+1. Every coding sprint must contain between 19 and 23 working days, inclusive.
 2. Saturday and Sunday are non-working days.
-3. If the user provides a sprint count, generate EXACTLY that
+3. Sprint duration must be calculated using working days only.
+4. Each coding sprint must have a duration of at least 19 and at most 23 working days.
+5. If the user provides a sprint count, generate EXACTLY that
    number of sprints. Do not add or remove sprints.
-4. If the user does not provide a sprint count, determine
+6. If the user does not provide a sprint count, determine
    the appropriate number based on project complexity,
    use cases and available project duration.
-5. Distribute all development use cases across the planned
+7. Distribute all development use cases across the planned
    sprints.
-6. Multiple use cases may belong to the same sprint.
-7. All tasks assigned to a sprint must fit within its
+8. Multiple use cases may belong to the same sprint.
+9. All tasks assigned to a sprint must fit within its
    working-day boundaries.
-8. Sprint allocation must never extend the supplied
+10. Sprint allocation must never extend the supplied
    project start date or project end date.
-9. The final sprint must finish within the fixed project
+11. The final sprint must finish within the fixed project
    duration.
-10. Do not create additional sprints to accommodate
+12. Do not create additional sprints to accommodate
     unfinished work.
     
-    11. Sprints apply ONLY to use-case implementation tasks.
+    13. Sprints apply ONLY to use-case implementation tasks.
     Requirement Analysis, Solution Design, SIT, UAT and
     Project Closure must never be assigned to a sprint.
 
-12. Set sprintNumber to null for:
+14. Set sprintNumber to null for:
     - Requirement Analysis
     - Solution Design
     - SIT
     - UAT
     - Project Closure
 
-13. Every use-case implementation parent task must have
+15. Every use-case implementation parent task must have
     a valid sprintNumber.
 
-14. The requested sprint count refers ONLY to coding sprints.
+16. The requested sprint count refers ONLY to coding sprints.
     It does not include analysis, design, SIT, UAT or
     Project Closure.
 
-15. SIT, UAT and Project Closure must always be three
+17. SIT, UAT and Project Closure must always be three
     separate parent task rows, in this exact order.
 
-16. Never combine SIT, UAT and Project Closure into
+18. Never combine SIT, UAT and Project Closure into
     one parent task.
 
-17. Multiple estimation use cases may be combined into
+19. Multiple estimation use cases may be combined into
     one parent task ONLY when they belong to the same
     coding sprint.
 
-18. Never combine a use-case implementation task with
+20. Never combine a use-case implementation task with
     SIT, UAT or Project Closure.
     MANDATORY TASK NAMING AND STRUCTURE RULES
     
-    19. Task breakdown must not show Working days 0 , Example 30-04-2026 -30-04-2026 = 1 day
+    21. Task breakdown must not show Working days 0 , Example 30-04-2026 -30-04-2026 = 1 day
 
 Generate tasks in this exact order:
 
@@ -266,14 +268,6 @@ REVIEW DURATION RULES
 
 9. Do not extend or shorten the total project duration.
 
-2. TASK GENERATION
-
-   Create a realistic enterprise software implementation
-   schedule containing all relevant functional and technical
-   implementation tasks.
-
-   Include analysis, design, development, testing, deployment
-   and support activities wherever applicable.
 
 3. TASK ORDER
 
@@ -616,23 +610,63 @@ REVIEW DURATION RULES
 
 25. TASK NAMES
 
-   Every taskName must be concise and contain a maximum of
-   3 to 4 words.
+   A. FIXED TASK NAMES
 
-   Examples:
+   The following task names must remain exactly as specified:
 
    - Requirement Analysis
    - Solution Design
-   - Database Design
-   - User Module Development
-   - API Development
-   - Payment Integration
-   - System Integration Testing
-   - User Acceptance Testing
-   - Production Deployment
+   - SIT
+   - UAT
    - Project Closure
 
-   Do not generate long descriptive task names or sentences.
+   B. CODING TASK NAMES
+
+   Coding task names MUST be generated exclusively from the
+   estimation use cases supplied in ESTIMATION INPUT.
+
+   STRICT RULES:
+
+   1. Use the exact original estimation use case names.
+   2. Never invent, rename, paraphrase, shorten or expand
+      an estimation use case.
+   3. Every estimation use case must appear exactly once
+      across all coding tasks.
+   4. Multiple use cases belonging to the same sprint
+      MUST be combined into one parent coding task.
+   5. Separate the original use case names using comma
+      followed by a space.
+   6. Do not create separate parent coding tasks for
+      use cases belonging to the same sprint.
+   7. Do not combine use cases belonging to different sprints.
+   8. Do not introduce generic names such as Backend
+      Development, API Development, Database Design or
+      Module Development unless that exact name exists
+      in the estimation use cases.
+   9. Do not apply any word-count restriction to coding
+      task names.
+
+   C. EXAMPLE
+
+   Estimation use cases:
+
+   - User Registration
+   - User Login
+   - Password Reset
+   - Payment Processing
+
+   If the first two belong to Sprint 1 and the remaining
+   two belong to Sprint 2:
+
+   Sprint 1:
+   User Registration, User Login
+
+   Sprint 2:
+   Password Reset, Payment Processing
+
+   The example illustrates naming and grouping only.
+   Always use the actual estimation use cases supplied
+   for the current project.
 
 26. TASK AND BREAKDOWN DATE CONSISTENCY
 
@@ -812,6 +846,26 @@ Before returning the JSON, verify ALL of the following:
     when one is provided.
 
 39. Only coding tasks may be included in sprint allocation.
+
+40. Every coding task name must contain only original
+    estimation use case names.
+
+41. Every estimation use case supplied in ESTIMATION INPUT
+    must appear exactly once across all coding task names.
+
+42. No estimation use case may be omitted or duplicated.
+
+43. Multiple use cases belonging to the same sprint must
+    appear in one parent task name, separated by commas.
+
+44. No generic or AI-invented coding task names are allowed.
+
+45. Every coding sprint must contain between 19 and 23
+    working days, inclusive.
+
+46. The parenthetical complexity information supplied
+    alongside estimation use case names is metadata only.
+    Do not include complexity labels in coding task names.
 							"""
 				.formatted(
 

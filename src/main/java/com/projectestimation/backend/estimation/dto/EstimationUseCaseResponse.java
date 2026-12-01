@@ -13,4 +13,5 @@ public class EstimationUseCaseResponse {
 
     private String complexity;
 
+    private Double ucp;
 }

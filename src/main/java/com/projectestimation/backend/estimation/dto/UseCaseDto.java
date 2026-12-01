@@ -8,4 +8,6 @@ public class UseCaseDto {
     private String useCaseName;
 
     private String complexity;
+
+    private Double ucp;
 }

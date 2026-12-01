@@ -240,16 +240,24 @@ public class ProjectMetricsExcelParser {
     }
 
     private Integer extractSprintNumber(String taskName, int fallback) {
-        if (taskName == null || taskName.isBlank()) return fallback;
-        String digits = taskName.replaceAll("\\D+", "");
-        if (!digits.isEmpty()) {
-            try {
-                return Integer.parseInt(digits);
-            } catch (NumberFormatException ignored) {
-            }
-        }
+    if (taskName == null || taskName.isBlank()) {
         return fallback;
     }
+
+    java.util.regex.Matcher matcher = java.util.regex.Pattern
+            .compile("(?i)\\bsprint\\s*[-:#]?\\s*(\\d+)\\b")
+            .matcher(taskName);
+
+    if (matcher.find()) {
+        try {
+            return Integer.parseInt(matcher.group(1));
+        } catch (NumberFormatException ignored) {
+            // Use fallback
+        }
+    }
+
+    return fallback;
+}
 
     private String getString(Row row, int col) {
         Cell cell = row.getCell(col);
