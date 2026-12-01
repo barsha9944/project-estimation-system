@@ -378,15 +378,19 @@ public class ProjectMetricsCalculator {
 
       	        getAnalysisTask(schedule);
 
+      	Integer plannedAnalysisDuration =
+
+      	        getTaskBreakdownWorkingDays(analysisTask, false);
+
       	analysisResponse.setPlannedDuration(
 
-      	        analysisTask.getDuration()
+      	        plannedAnalysisDuration
 
       	);
 
       	Integer actualAnalysisDuration =
 
-      	        getActualTaskDuration(analysisTask);
+      	        getTaskBreakdownWorkingDays(analysisTask, true);
 
       	analysisResponse.setActualDuration(
 
@@ -410,7 +414,7 @@ public class ProjectMetricsCalculator {
 
       	        calculateTaskEffort(
 
-      	                analysisTask.getDuration(),
+      	                plannedAnalysisDuration,
 
       	                schedule
 
@@ -482,15 +486,19 @@ public class ProjectMetricsCalculator {
 
       	        getDesignTask(schedule);
 
+      	Integer plannedDesignDuration =
+
+      	        getTaskBreakdownWorkingDays(designTask, false);
+
       	designResponse.setPlannedDuration(
 
-      	        designTask.getDuration()
+      	        plannedDesignDuration
 
       	);
 
       	Integer actualDesignDuration =
 
-      	        getActualTaskDuration(designTask);
+      	        getTaskBreakdownWorkingDays(designTask, true);
 
       	designResponse.setActualDuration(
 
@@ -514,7 +522,7 @@ public class ProjectMetricsCalculator {
 
       	        calculateTaskEffort(
 
-      	                designTask.getDuration(),
+      	                plannedDesignDuration,
 
       	                schedule
 
@@ -692,13 +700,17 @@ public class ProjectMetricsCalculator {
 
       	        getSitTask(schedule);
 
+      	Integer plannedSitDuration =
+
+      	        getTaskBreakdownWorkingDays(sitTask, false);
+
       	Integer actualSitDuration =
 
-      	        getActualTaskDuration(sitTask);
+      	        getTaskBreakdownWorkingDays(sitTask, true);
 
       	sitResponse.setPlannedDuration(
 
-      	        sitTask.getDuration()
+      	        plannedSitDuration
 
       	);
 
@@ -724,7 +736,7 @@ public class ProjectMetricsCalculator {
 
       	        calculateTaskEffort(
 
-      	                sitTask.getDuration(),
+      	                plannedSitDuration,
 
       	                schedule
 
@@ -2789,25 +2801,23 @@ private Double calculateActualTotalEffort(ProjectSchedule schedule) {
 
           int totalTestConditions = 0;
 
-          Set<String> defectIds = new HashSet<>();
+          int failedTestStepCount = 0;
 
           for (TestCase testCase : testCases) {
 
-              if (testCase.getTestCaseScenario() == null) {
+              if (testCase.getTestCaseScenario() != null) {
 
-                  continue;
+                  for (TestCaseScenario scenario :
 
-              }
+                          testCase.getTestCaseScenario()) {
 
-              for (TestCaseScenario scenario :
+                      if (scenario.getTestCondition() != null
 
-                      testCase.getTestCaseScenario()) {
+                              && !scenario.getTestCondition().isBlank()) {
 
-                  if (scenario.getTestCondition() != null
+                          totalTestConditions++;
 
-                          && !scenario.getTestCondition().isBlank()) {
-
-                      totalTestConditions++;
+                      }
 
                   }
 
@@ -2821,12 +2831,13 @@ private Double calculateActualTotalEffort(ProjectSchedule schedule) {
 
               for (TestCaseStep step : testCase.getSteps()) {
 
-                  if (step.getDefectId() != null
-
-                          && !step.getDefectId().isBlank()) {
-
-                      defectIds.add(step.getDefectId().trim());
-
+                  // Every failed test step contributes exactly one
+                  // Test Case Review Defect, regardless of whether
+                  // multiple failed steps share the same Defect ID.
+                  if (step.getPassFail() != null
+                          && "FAIL".equalsIgnoreCase(
+                                  step.getPassFail().trim())) {
+                      failedTestStepCount++;
                   }
 
               }
@@ -2835,7 +2846,15 @@ private Double calculateActualTotalEffort(ProjectSchedule schedule) {
 
           sitResponse.setTotalTestConditions(totalTestConditions);
 
-          sitResponse.setSitDefects(defectIds.size());
+          // Test Case Review Defects remains based on the failed-step rule
+          // agreed for the review metric.
+          sitResponse.setTestCaseReviewDefects(failedTestStepCount);
+
+          // SIT Defects must also count each failed test step individually.
+          // Do not use distinct Defect IDs here: multiple failed steps count
+          // as separate testing defects, even when they share an ID or have
+          // no Defect ID entered.
+          sitResponse.setSitDefects(failedTestStepCount);
 
       }
 
