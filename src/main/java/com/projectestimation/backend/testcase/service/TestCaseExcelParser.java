@@ -124,8 +124,17 @@ public class TestCaseExcelParser {
                     if (!testCond.isBlank()) currentScenario.testCondition = testCond;
                 }
 
-                boolean hasStepInfo = !stepNumStr.isBlank() || !stepDesc.isBlank() || !expRes.isBlank()
-                        || !actRes.isBlank() || !testStatus.isBlank() || !passFail.isBlank() || !defectId.isBlank();
+                boolean hasStepInfo = !stepNumStr.isBlank()
+                        || !stepDesc.isBlank()
+                        || !expRes.isBlank()
+                        || !actRes.isBlank()
+                        || !testStatus.isBlank()
+                        || !passFail.isBlank()
+                        || !defectId.isBlank()
+                        || !severity.isBlank()
+                        || !defectType.isBlank()
+                        || !rootCause.isBlank()
+                        || !phaseIntro.isBlank();
 
                 if (hasStepInfo) {
                     if (currentScenario == null) {
@@ -264,7 +273,7 @@ public class TestCaseExcelParser {
                 else if (header.contains("severity")) colMap.put("severity", c);
                 else if (header.contains("defect type")) colMap.put("defectType", c);
                 else if (header.contains("root cause")) colMap.put("rootCause", c);
-                else if (header.contains("phase introduced")) colMap.put("phaseIntro", c);
+                else if (header.contains("phase introduced")) colMap.put("phaseIntroduced", c);
             }
         }
         return colMap;
