@@ -1699,12 +1699,13 @@ public class CalculationService {
 		);
 
 		response.setUseCases(
-				useCases.stream()
-						.map(useCase -> new EstimationUseCaseResponse(
-								useCase.getUseCaseName(),
-								useCase.getComplexity()
-						))
-						.toList()
+		        useCases.stream()
+		                .map(useCase -> new EstimationUseCaseResponse(
+		                        useCase.getUseCaseName(),
+		                        useCase.getComplexity(),
+		                        useCase.getUcp()
+		                ))
+		                .toList()
 		);
 
 		response.setTechnicalFactors(
@@ -1780,17 +1781,22 @@ public class CalculationService {
         EstimationAnalysis analysis,
         List<UseCaseDto> useCases) {
 
-	    for (UseCaseDto dto : useCases) {
-	
-	        EstimationUseCase useCase = new EstimationUseCase();
-	
-	        useCase.setEstimationAnalysis(analysis);
-	        useCase.setUseCaseName(dto.getUseCaseName());
-	        useCase.setComplexity(dto.getComplexity());
-	
-	        estimationUseCaseRepository.save(useCase);
-	    }
-	}
+    if (useCases == null) {
+        return;
+    }
+
+    for (UseCaseDto dto : useCases) {
+
+        EstimationUseCase useCase = new EstimationUseCase();
+
+        useCase.setEstimationAnalysis(analysis);
+        useCase.setUseCaseName(dto.getUseCaseName());
+        useCase.setComplexity(dto.getComplexity());
+        useCase.setUcp(dto.getUcp());
+
+        estimationUseCaseRepository.save(useCase);
+    }
+}
 	
 	private void saveTechnicalFactors(
         EstimationAnalysis analysis,

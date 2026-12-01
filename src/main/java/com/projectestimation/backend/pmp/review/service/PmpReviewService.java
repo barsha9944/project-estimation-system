@@ -1,15 +1,16 @@
 
 package com.projectestimation.backend.pmp.review.service;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.function.Supplier;
 
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.util.Units;
@@ -119,13 +120,22 @@ public class PmpReviewService {
             existing.setPmpGeneratedAt(pmpGeneratedAt);
 
             existing.setReviewDocumentsDueAt(
-                    pmpGeneratedAt.plusHours(24));
+                    pmpGeneratedAt.toLocalDate()
+                            .plusDays(1)
+                            .atStartOfDay()
+            );
 
             existing.setFollowUpDueAt(null);
             existing.setStatus("SCHEDULED");
             existing.setLastError(null);
 
-            return toResponse(reviewRepository.save(existing));
+            PmpReview savedReview = reviewRepository.save(existing);
+
+         // Generate Review Note, Defect Tracking Sheet,
+         // and Follow-up Note immediately.
+         generateReviewDocuments(opportunityId);
+
+         return toResponse(savedReview);
         }
 
         PmpReview review = new PmpReview();
@@ -133,14 +143,25 @@ public class PmpReviewService {
         review.setPmpGeneratedAt(pmpGeneratedAt);
 
      // Generate initial review documents 24 hours after PMP generation.
-        review.setReviewDocumentsDueAt(
-                pmpGeneratedAt.plusHours(24));
+     // Review deadline is the next calendar day.
+     // Document generation happens immediately.
+     review.setReviewDocumentsDueAt(
+             pmpGeneratedAt.toLocalDate()
+                     .plusDays(1)
+                     .atStartOfDay()
+     );
 
         review.setFollowUpDueAt(null);
         review.setStatus("SCHEDULED");
         review.setLastError(null);
 
-        return toResponse(reviewRepository.save(review));
+        PmpReview savedReview = reviewRepository.save(review);
+
+     // Generate Review Note, Defect Tracking Sheet,
+     // and Follow-up Note immediately.
+     generateReviewDocuments(opportunityId);
+
+     return toResponse(savedReview);
     }
 
     // ---------------------------------------------------------
@@ -190,183 +211,334 @@ public class PmpReviewService {
                                 + opportunityId));
     }
 
-    @Transactional(readOnly = true)
-    public PmpReviewDocument getDocument(
-            Long opportunityId,
-            String documentType) {
+    
+@Transactional(readOnly = true)
+public PmpReviewDocument getDocument(
+        Long opportunityId,
+        String documentType) {
 
-        PmpReview review = findReview(opportunityId);
+    PmpReview review = findReview(opportunityId);
 
-        if (FOLLOW_UP.equals(documentType)) {
-            return documentRepository
-                    .findByReviewAndDocumentTypeOrderByGeneratedAtAsc(
-                            review, FOLLOW_UP)
-                    .stream()
-                    .filter(d -> "GENERATED".equals(d.getStatus()))
-                    .max(java.util.Comparator.comparing(
-                            PmpReviewDocument::getGeneratedAt,
-                            java.util.Comparator.nullsFirst(
-                                    java.util.Comparator.naturalOrder())))
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "PMP follow-up document not found for opportunity "
-                                    + opportunityId));
-        }
+    return documentRepository
+            .findByReviewAndDocumentType(review, documentType)
+            .orElseThrow(() -> new IllegalArgumentException(
+                    "PMP review document not found: " + documentType
+                            + " for opportunity " + opportunityId));
+}
 
-        return documentRepository
-                .findByReviewAndDocumentType(review, documentType)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "PMP review document not found: " + documentType));
+
+
+@Transactional(readOnly = true)
+public String getDocumentText(
+        Long opportunityId,
+        String documentType) throws IOException {
+
+    PmpReviewDocument document = getDocument(
+            opportunityId,
+            documentType
+    );
+
+    if (!"GENERATED".equals(document.getStatus())) {
+        throw new IllegalStateException(
+                "Document has not been generated: " + documentType);
     }
+
+    if (document.getFilePath() == null
+            || document.getFilePath().isBlank()) {
+        throw new IllegalStateException(
+                "Physical file path is missing for document: "
+                        + documentType);
+    }
+
+    return readReviewDocumentText(
+            opportunityId,
+            document.getFilePath()
+    );
+}
 
     // ---------------------------------------------------------
     // Generate Review Note and Defect Tracking Sheet
     // ---------------------------------------------------------
 
-    @Transactional
-    public void generateReviewDocuments(Long opportunityId) {
+    
 
-        PmpReview review = findReview(opportunityId);
+@Transactional
+public void generateReviewDocuments(Long opportunityId) {
 
-        if (LocalDateTime.now().isBefore(
-                review.getReviewDocumentsDueAt())) {
-            return;
-        }
+    PmpReview review = findReview(opportunityId);
 
-        if ("COMPLETED".equals(review.getStatus())) {
-            return;
-        }
-
-        String pmpContent = getPmpContent(opportunityId);
-
-        generateDocument(
-                review,
-                REVIEW_NOTE,
-                () -> reviewNoteGenerator.generate(
-                        opportunityId, pmpContent));
-
-        generateDocument(
-                review,
-                DEFECT_TRACKING,
-                () -> defectTrackingGenerator.generate(
-                        opportunityId, pmpContent));
-
-        updateReviewStatus(opportunityId);
+    if ("COMPLETED".equals(review.getStatus())) {
+        return;
     }
+
+    String pmpContent = getPmpContent(opportunityId);
+
+    generateDocument(
+            review,
+            REVIEW_NOTE,
+            () -> reviewNoteGenerator.generate(
+                    opportunityId, pmpContent));
+
+    generateDocument(
+            review,
+            DEFECT_TRACKING,
+            () -> defectTrackingGenerator.generate(
+                    opportunityId, pmpContent));
+
+    updateReviewStatus(opportunityId);
+
+    // Verify both initial documents before generating Follow-up.
+    List<PmpReviewDocument> documents =
+            documentRepository.findByReview(review);
+
+    PmpReviewDocument note =
+            findDocument(documents, REVIEW_NOTE);
+
+    PmpReviewDocument defects =
+            findDocument(documents, DEFECT_TRACKING);
+
+    if (note == null
+            || defects == null
+            || !"GENERATED".equals(note.getStatus())
+            || !"GENERATED".equals(defects.getStatus())
+            || note.getFilePath() == null
+            || note.getFilePath().isBlank()
+            || defects.getFilePath() == null
+            || defects.getFilePath().isBlank()) {
+
+        return;
+    }
+
+    // Generate Follow-up only after both physical documents are ready.
+    generateFollowUp(opportunityId);
+}
+
+
 
     // ---------------------------------------------------------
     // Generate Follow-up Note
     // ---------------------------------------------------------
 
-    @Transactional
-    public void generateFollowUp(Long opportunityId) {
+    
 
-        PmpReview review = findReview(opportunityId);
+@Transactional
+public void generateFollowUp(Long opportunityId) {
 
-        if (review.getFollowUpDueAt() == null
-                || LocalDateTime.now().isBefore(review.getFollowUpDueAt())) {
-            return;
-        }
+    PmpReview review = findReview(opportunityId);
 
-        List<PmpReviewDocument> documents =
-                documentRepository.findByReview(review);
+    List<PmpReviewDocument> documents =
+            documentRepository.findByReview(review);
 
-        PmpReviewDocument note = findDocument(documents, REVIEW_NOTE);
+    PmpReviewDocument note = findDocument(documents, REVIEW_NOTE);
 
-        PmpReviewDocument latestDefects = documents.stream()
-                .filter(d ->
-                        DEFECT_TRACKING_UPLOAD.equals(d.getDocumentType())
-                        && "GENERATED".equals(d.getStatus()))
-                .max(java.util.Comparator.comparing(
-                        PmpReviewDocument::getGeneratedAt,
-                        java.util.Comparator.nullsFirst(
-                                java.util.Comparator.naturalOrder())))
-                .orElseGet(() -> documents.stream()
-                        .filter(d -> DEFECT_TRACKING.equals(d.getDocumentType()))
-                        .filter(d -> "GENERATED".equals(d.getStatus()))
-                        .max(java.util.Comparator.comparing(
-                                PmpReviewDocument::getGeneratedAt,
-                                java.util.Comparator.nullsFirst(
-                                        java.util.Comparator.naturalOrder())))
-                        .orElse(null));
+    PmpReviewDocument latestDefects = documents.stream()
+            .filter(d ->
+                    DEFECT_TRACKING_UPLOAD.equals(d.getDocumentType())
+                    && "GENERATED".equals(d.getStatus()))
+            .max(java.util.Comparator.comparing(
+                    PmpReviewDocument::getGeneratedAt,
+                    java.util.Comparator.nullsFirst(
+                            java.util.Comparator.naturalOrder())))
+            .orElseGet(() -> findDocument(documents, DEFECT_TRACKING));
 
-        if (note == null || latestDefects == null
-                || !"GENERATED".equals(note.getStatus())) {
-            return;
-        }
+    if (note == null || latestDefects == null
+            || !"GENERATED".equals(note.getStatus())
+            || !"GENERATED".equals(latestDefects.getStatus())) {
+        throw new IllegalStateException(
+                "PMP Review Note and Defect Tracking Sheet must be generated first.");
+    }
 
-        // Avoid creating a duplicate follow-up for the same uploaded sheet.
-        boolean followUpAlreadyGeneratedAfterLatestDefects =
-                documents.stream()
-                        .filter(d -> FOLLOW_UP.equals(d.getDocumentType()))
-                        .filter(d -> "GENERATED".equals(d.getStatus()))
-                        .anyMatch(f -> f.getGeneratedAt() != null
-                                && latestDefects.getGeneratedAt() != null
-                                && !f.getGeneratedAt().isBefore(
-                                        latestDefects.getGeneratedAt()));
+    String pmpContent = getPmpContent(opportunityId);
 
-        if (followUpAlreadyGeneratedAfterLatestDefects) {
-            return;
-        }
+    try {
+        // Read the actual physical Review Note and Defect Tracking files.
+        String reviewNoteContent = readReviewDocumentText(
+                opportunityId,
+                note.getFilePath()
+        );
 
-        String pmpContent = getPmpContent(opportunityId);
+        String defectTrackingContent = readReviewDocumentText(
+                opportunityId,
+                latestDefects.getFilePath()
+        );
 
-        // Save each cycle as a separate document record.
-        PmpReviewDocument followUp = new PmpReviewDocument();
-        followUp.setReview(review);
-        followUp.setDocumentType(FOLLOW_UP);
+        // Reuse the existing Follow-up record instead of creating a new one.
+        PmpReviewDocument followUp =
+                documentRepository
+                        .findByReviewAndDocumentType(review, FOLLOW_UP)
+                        .orElseGet(() -> {
+                            PmpReviewDocument newDocument =
+                                    new PmpReviewDocument();
+
+                            newDocument.setReview(review);
+                            newDocument.setDocumentType(FOLLOW_UP);
+
+                            return newDocument;
+                        });
+
         followUp.setStatus("GENERATING");
-        followUp.setAttempts(1);
+        followUp.setAttempts(followUp.getAttempts() + 1);
+        followUp.setLastError(null);
+
         documentRepository.saveAndFlush(followUp);
 
-        try {
-            String content = followUpGenerator.generate(
-                    opportunityId,
-                    pmpContent,
-                    note.getDocumentContent(),
-                    latestDefects.getDocumentContent());
+        String content = followUpGenerator.generate(
+                opportunityId,
+                pmpContent,
+                reviewNoteContent,
+                defectTrackingContent
+        );
 
-            if (content == null || content.isBlank()) {
-                throw new IllegalStateException(
-                        "Gemini returned empty follow-up content.");
-            }
-
-            LocalDateTime generatedAt = LocalDateTime.now();
-
-            followUp.setDocumentContent(content);
-            followUp.setGeneratedAt(generatedAt);
-            followUp.setStatus("GENERATED");
-            followUp.setLastError(null);
-
-            saveGeneratedReviewFile(
-                    opportunityId,
-                    FOLLOW_UP,
-                    content,
-                    generatedAt
-            );
-
-        } catch (Exception ex) {
-            followUp.setStatus("FAILED");
-            followUp.setLastError(truncate(ex.getMessage()));
+        if (content == null || content.isBlank()) {
+            throw new IllegalStateException(
+                    "Gemini returned empty follow-up content.");
         }
 
+        LocalDateTime generatedAt = LocalDateTime.now();
+
+        String followUpFilePath = saveGeneratedReviewFile(
+                opportunityId,
+                FOLLOW_UP,
+                content,
+                generatedAt
+        );
+
+        followUp.setFilePath(followUpFilePath);
+        followUp.setGeneratedAt(generatedAt);
+        followUp.setStatus("GENERATED");
+        followUp.setLastError(null);
+
         documentRepository.saveAndFlush(followUp);
 
-        if (areAllDefectsClosed(latestDefects.getDocumentContent())) {
-
+        if (areAllDefectsClosed(defectTrackingContent)) {
             review.setStatus("COMPLETED");
-            review.setFollowUpDueAt(null);
-            review.setLastError(null);
-
         } else {
-
             review.setStatus("WAITING_FOR_FOLLOW_UP");
-
-            // Wait for the next updated defect sheet upload.
-            review.setFollowUpDueAt(null);
         }
+
+        review.setFollowUpDueAt(null);
+        review.setLastError(null);
 
         reviewRepository.save(review);
+
+    } catch (Exception ex) {
+
+        PmpReviewDocument followUp =
+                documentRepository
+                        .findByReviewAndDocumentType(review, FOLLOW_UP)
+                        .orElse(null);
+
+        if (followUp != null) {
+            followUp.setStatus("FAILED");
+            followUp.setLastError(truncate(ex.getMessage()));
+            documentRepository.saveAndFlush(followUp);
+        }
+
+        review.setStatus("RETRY_PENDING");
+        review.setLastError(truncate(ex.getMessage()));
+        reviewRepository.save(review);
     }
+}
+
+
+private String readReviewDocumentText(
+        Long opportunityId,
+        String filePath) throws IOException {
+
+    if (filePath == null || filePath.isBlank()) {
+        throw new IOException(
+                "Physical review document path is missing.");
+    }
+
+    byte[] fileBytes = documentStorageService.readFile(
+            opportunityId,
+            filePath
+    );
+
+    if (filePath.toLowerCase().endsWith(".docx")) {
+
+        StringBuilder content = new StringBuilder();
+
+        try (ByteArrayInputStream input =
+                     new ByteArrayInputStream(fileBytes);
+             XWPFDocument document = new XWPFDocument(input)) {
+
+            for (XWPFParagraph paragraph : document.getParagraphs()) {
+                String text = paragraph.getText();
+
+                if (text != null && !text.isBlank()) {
+                    content.append(text).append("\n");
+                }
+            }
+
+            for (XWPFTable table : document.getTables()) {
+                for (XWPFTableRow row : table.getRows()) {
+                    for (XWPFTableCell cell : row.getTableCells()) {
+                        String text = cell.getText();
+
+                        if (text != null && !text.isBlank()) {
+                            content.append(text).append(" | ");
+                        }
+                    }
+
+                    content.append("\n");
+                }
+            }
+        }
+
+        return content.toString();
+    }
+
+    if (filePath.toLowerCase().endsWith(".xls")) {
+
+        StringBuilder content = new StringBuilder();
+        DataFormatter formatter = new DataFormatter();
+
+        try (ByteArrayInputStream input =
+                     new ByteArrayInputStream(fileBytes);
+             HSSFWorkbook workbook = new HSSFWorkbook(input)) {
+
+            for (int sheetIndex = 0;
+                    sheetIndex < workbook.getNumberOfSheets();
+                    sheetIndex++) {
+
+                Sheet sheet = workbook.getSheetAt(sheetIndex);
+
+                content.append("Sheet: ")
+                        .append(sheet.getSheetName())
+                        .append("\n");
+
+                for (Row row : sheet) {
+                    for (int cellIndex = 0;
+                            cellIndex < row.getLastCellNum();
+                            cellIndex++) {
+
+                        org.apache.poi.ss.usermodel.Cell cell =
+                                row.getCell(
+                                        cellIndex,
+                                        Row.MissingCellPolicy.RETURN_BLANK_AS_NULL
+                                );
+
+                        String value = cell == null
+                                ? ""
+                                : formatter.formatCellValue(cell);
+
+                        content.append(value).append(" | ");
+                    }
+
+                    content.append("\n");
+                }
+            }
+        }
+
+        return content.toString();
+    }
+
+    throw new IOException(
+            "Unsupported review document format: " + filePath);
+}
+
+
 
 @Transactional
 public void uploadUpdatedDefectTracking(
@@ -378,10 +550,10 @@ public void uploadUpdatedDefectTracking(
                 "Please upload a non-empty defect tracking file.");
     }
 
-    String filename = file.getOriginalFilename();
+    String originalFilename = file.getOriginalFilename();
 
-    if (filename == null
-            || !filename.toLowerCase().endsWith(".xls")) {
+    if (originalFilename == null
+            || !originalFilename.toLowerCase().endsWith(".xls")) {
         throw new IllegalArgumentException(
                 "Only .xls defect tracking files are supported.");
     }
@@ -390,19 +562,21 @@ public void uploadUpdatedDefectTracking(
 
     PmpReviewDocument originalDefects =
             documentRepository
-                    .findByReviewAndDocumentType(
-                            review, DEFECT_TRACKING)
-                    .orElseThrow(() ->
-                            new IllegalStateException(
-                                    "Generate the initial defect tracking sheet first."));
+                    .findByReviewAndDocumentType(review, DEFECT_TRACKING)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Generate the initial defect tracking sheet first."));
 
     if (!"GENERATED".equals(originalDefects.getStatus())) {
         throw new IllegalStateException(
                 "The initial defect tracking sheet is not ready.");
     }
 
-    try (InputStream inputStream = file.getInputStream();
-         HSSFWorkbook workbook = new HSSFWorkbook(inputStream)) {
+    byte[] uploadedFileBytes = file.getBytes();
+
+    // Validate the uploaded workbook before saving it.
+    try (ByteArrayInputStream input =
+                 new ByteArrayInputStream(uploadedFileBytes);
+         HSSFWorkbook workbook = new HSSFWorkbook(input)) {
 
         if (workbook.getNumberOfSheets() == 0) {
             throw new IllegalArgumentException(
@@ -419,15 +593,23 @@ public void uploadUpdatedDefectTracking(
         boolean hasDefectData = false;
 
         for (int rowIndex = 13;
-             rowIndex <= sheet.getLastRowNum();
-             rowIndex++) {
+                rowIndex <= sheet.getLastRowNum();
+                rowIndex++) {
 
             Row row = sheet.getRow(rowIndex);
 
-            if (row != null
-                    && row.getCell(0) != null
-                    && !row.getCell(0)
-                            .toString().trim().isEmpty()) {
+            if (row == null) {
+                continue;
+            }
+
+            org.apache.poi.ss.usermodel.Cell defectIdCell =
+                    row.getCell(
+                            0,
+                            Row.MissingCellPolicy.RETURN_BLANK_AS_NULL
+                    );
+
+            if (defectIdCell != null
+                    && !defectIdCell.toString().trim().isEmpty()) {
                 hasDefectData = true;
                 break;
             }
@@ -437,75 +619,66 @@ public void uploadUpdatedDefectTracking(
             throw new IllegalArgumentException(
                     "No defect records were found in the uploaded sheet.");
         }
-
-        StringBuilder uploadedDefects = new StringBuilder();
-
-        for (int rowIndex = 13;
-                rowIndex <= sheet.getLastRowNum();
-                rowIndex++) {
-
-            Row row = sheet.getRow(rowIndex);
-
-            if (row == null || row.getCell(0) == null
-                    || row.getCell(0).toString().isBlank()) {
-                continue;
-            }
-
-            uploadedDefects.append(
-                    "Defect ID: ").append(row.getCell(0).toString())
-                    .append("\n");
-
-            uploadedDefects.append(
-                    "Section: ").append(
-                            row.getCell(4) == null ? "" : row.getCell(4))
-                    .append("\n");
-
-            uploadedDefects.append(
-                    "Description: ").append(
-                            row.getCell(5) == null ? "" : row.getCell(5))
-                    .append("\n");
-
-            uploadedDefects.append(
-                    "Corrective Action: ").append(
-                            row.getCell(6) == null ? "" : row.getCell(6))
-                    .append("\n");
-
-            uploadedDefects.append(
-                    "Severity: ").append(
-                            row.getCell(7) == null ? "" : row.getCell(7))
-                    .append("\n");
-
-            uploadedDefects.append(
-                    "Status at Review: ").append(
-                            row.getCell(8) == null ? "" : row.getCell(8))
-                    .append("\n");
-
-            uploadedDefects.append(
-                    "Status at Follow-up: ").append(
-                            row.getCell(9) == null ? "" : row.getCell(9))
-                    .append("\n\n");
-        }
-
-        PmpReviewDocument uploadedRevision = new PmpReviewDocument();
-
-        uploadedRevision.setReview(review);
-        uploadedRevision.setDocumentType(DEFECT_TRACKING_UPLOAD);
-        uploadedRevision.setStatus("GENERATED");
-        uploadedRevision.setDocumentContent(uploadedDefects.toString());
-        uploadedRevision.setGeneratedAt(LocalDateTime.now());
-        uploadedRevision.setAttempts(1);
-
-        documentRepository.saveAndFlush(uploadedRevision);
-
-        review.setFollowUpDueAt(
-                LocalDateTime.now().plusHours(24));
-
-        review.setStatus("WAITING_FOR_FOLLOW_UP");
-        review.setLastError(null);
-
-        reviewRepository.save(review);
     }
+
+    // Save the uploaded XLS physically. A previous uploaded version
+    // is automatically moved to the Backup folder by saveFile().
+    String uploadedFileName =
+            "PMP_DEFECT_TRACKING_UPDATED_"
+                    + opportunityId
+                    + ".xls";
+
+    java.nio.file.Path savedPath = documentStorageService.saveFile(
+            opportunityId,
+            "Quality/Review",
+            uploadedFileName,
+            uploadedFileBytes
+    );
+
+    String relativeFilePath =
+            documentStorageService.toOpportunityRelativePath(
+                    opportunityId,
+                    savedPath
+            );
+
+    // Reuse one upload document record instead of creating a new
+    // database record for every uploaded revision.
+    PmpReviewDocument uploadedRevision =
+            documentRepository
+                    .findByReviewAndDocumentType(
+                            review,
+                            DEFECT_TRACKING_UPLOAD
+                    )
+                    .orElseGet(() -> {
+                        PmpReviewDocument newDocument =
+                                new PmpReviewDocument();
+
+                        newDocument.setReview(review);
+                        newDocument.setDocumentType(
+                                DEFECT_TRACKING_UPLOAD);
+
+                        return newDocument;
+                    });
+
+    uploadedRevision.setFilePath(relativeFilePath);
+    uploadedRevision.setStatus("GENERATED");
+    uploadedRevision.setGeneratedAt(LocalDateTime.now());
+    uploadedRevision.setAttempts(
+            uploadedRevision.getAttempts() + 1);
+    uploadedRevision.setLastError(null);
+
+    documentRepository.saveAndFlush(uploadedRevision);
+
+    review.setFollowUpDueAt(null);
+    review.setStatus("WAITING_FOR_FOLLOW_UP");
+    review.setLastError(null);
+
+    reviewRepository.saveAndFlush(review);
+
+    // Regenerate the single current Follow-up Note immediately.
+    generateFollowUp(opportunityId);
 }
+
 
 
     // ---------------------------------------------------------
@@ -573,17 +746,17 @@ private String getPmpContent(Long opportunityId) {
 
             LocalDateTime generatedAt = LocalDateTime.now();
 
-            document.setDocumentContent(generatedContent);
-            document.setGeneratedAt(generatedAt);
-            document.setStatus("GENERATED");
-            document.setLastError(null);
-
-            saveGeneratedReviewFile(
+            String filePath = saveGeneratedReviewFile(
                     review.getOpportunityId(),
                     documentType,
                     generatedContent,
                     generatedAt
             );
+
+            document.setFilePath(filePath);
+            document.setGeneratedAt(generatedAt);
+            document.setStatus("GENERATED");
+            document.setLastError(null);
 
         } catch (Exception ex) {
             document.setStatus("FAILED");
@@ -654,63 +827,53 @@ private String getPmpContent(Long opportunityId) {
     // Export generated documents
     // ---------------------------------------------------------
 
-    @Transactional(readOnly = true)
-    public byte[] exportDocument(
-            Long opportunityId,
-            String documentType) throws IOException {
+    
+@Transactional(readOnly = true)
+public byte[] exportDocument(
+        Long opportunityId,
+        String documentType) throws IOException {
 
-        PmpReviewDocument document = getDocument(opportunityId, documentType);
+    PmpReviewDocument document = getDocument(
+            opportunityId,
+            documentType
+    );
 
-        if (!"GENERATED".equals(document.getStatus())) {
-            throw new IllegalStateException(
-                    "Document has not been generated: " + documentType);
-        }
-
-        String content = document.getDocumentContent();
-
-        if (content == null || content.isBlank()) {
-            throw new IllegalStateException(
-                    "Generated document content is empty: " + documentType);
-        }
-
-        if (DEFECT_TRACKING.equals(documentType)) {
-        	return generateXls(opportunityId, content);
-        }
-
-        if (REVIEW_NOTE.equals(documentType)
-                || FOLLOW_UP.equals(documentType)) {
-            return generateDocx(content);
-        }
-
-        throw new IllegalArgumentException(
-                "Unsupported document type: " + documentType);
+    if (!"GENERATED".equals(document.getStatus())) {
+        throw new IllegalStateException(
+                "Document has not been generated: " + documentType);
     }
+
+    String filePath = document.getFilePath();
+
+    if (filePath == null || filePath.isBlank()) {
+        throw new IllegalStateException(
+                "Physical file path is missing for document: "
+                        + documentType);
+    }
+
+    byte[] fileBytes = documentStorageService.readFile(
+            opportunityId,
+            filePath
+    );
+
+    if (fileBytes == null || fileBytes.length == 0) {
+        throw new IllegalStateException(
+                "Physical document file is empty: " + filePath);
+    }
+
+    return fileBytes;
+}
+
 
     // ---------------------------------------------------------
     // Create Word document from Gemini JSON
     // ---------------------------------------------------------
 
-    private byte[] generateDocx(String content) throws IOException {
-
+private byte[] generateDocx(
+        Long opportunityId,
+        String content) throws IOException {
         JsonNode root = parseGeminiJson(content);
 
-        String opportunityIdText = root.path("opportunityId").asText("");
-
-        if (opportunityIdText.isBlank()) {
-            throw new IOException(
-                    "Opportunity ID is missing from PMP review data.");
-        }
-
-        Long opportunityId;
-
-        try {
-            opportunityId = Long.valueOf(opportunityIdText);
-        } catch (NumberFormatException ex) {
-            throw new IOException(
-                    "Invalid opportunity ID in PMP review data: "
-                            + opportunityIdText,
-                    ex);
-        }
 
         ProjectTeam team = projectTeamRepository
                 .findByOpportunityId(opportunityId)
@@ -750,7 +913,18 @@ private String getPmpContent(Long opportunityId) {
             JsonNode reviewer = root.path("reviewerInformation");
 
             String reviewerName = projectManagerName;
-            String reviewDate = reviewer.path("reviewDate").asText("");
+
+            LocalDateTime reviewDueAt =
+                    findReview(opportunityId).getReviewDocumentsDueAt();
+
+            if (reviewDueAt == null) {
+                throw new IOException(
+                        "PMP review due date is not configured for opportunity "
+                                + opportunityId);
+            }
+
+            String reviewDate = reviewDueAt.toLocalDate()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy"));
             String documentName = root.path("documentName")
                     .asText("Project Management Plan");
             String reviewNoteNo = root.path("reviewNoteNumber")
@@ -768,7 +942,7 @@ private String getPmpContent(Long opportunityId) {
                     ? joinJsonArray(root.path("referenceDocuments"))
                     : root.path("referenceDocuments").asText("");
 
-            String reviewDueDate = root.path("reviewDueDate").asText("");
+            String reviewDueDate = reviewDate;
             String requestedBy = teamLeadName;
             String requestedDate =
                     root.path("reviewRequestedDate").asText(reviewDate);
@@ -1339,7 +1513,26 @@ if (value.isArray()) {
                     sheet.getRow(6), 1,
                     "Reviewer: " + projectManagerName);
 
-            // Excel B8: Review Date — preserve the existing value.
+
+         // Excel B8: Review Date — use the scheduled review date.
+         LocalDateTime reviewDueAt =
+                 findReview(opportunityId).getReviewDocumentsDueAt();
+
+         if (reviewDueAt == null) {
+             throw new IOException(
+                     "PMP review due date is not configured for opportunity "
+                             + opportunityId);
+         }
+
+         String reviewDate = reviewDueAt.toLocalDate()
+                 .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+
+         setCellValueIfPresent(
+                 sheet.getRow(7),
+                 1,
+                 "Review Date: " + reviewDate
+         );
+
 
             // Excel B9: Approver — remove the sample name.
             setCellValueIfPresent(
@@ -1567,7 +1760,8 @@ private PmpReviewDocument findDocument(
             .orElse(null);
 }
 
-private void saveGeneratedReviewFile(
+
+private String saveGeneratedReviewFile(
         Long opportunityId,
         String documentType,
         String content,
@@ -1587,18 +1781,14 @@ private void saveGeneratedReviewFile(
 
     } else {
 
-        fileBytes = generateDocx(content);
+    	fileBytes = generateDocx(opportunityId, content);
 
         if (FOLLOW_UP.equals(documentType)) {
 
-            String timestamp = generatedAt.format(
-                    DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
-            );
-
+            // Keep one active Follow-up Note.
+            // The existing file will automatically move to Backup.
             fileName = "PMP_FOLLOW_UP_"
                     + opportunityId
-                    + "_"
-                    + timestamp
                     + ".docx";
 
         } else {
@@ -1609,12 +1799,18 @@ private void saveGeneratedReviewFile(
         }
     }
 
-    documentStorageService.saveFile(
+    java.nio.file.Path savedPath = documentStorageService.saveFile(
             opportunityId,
             "Quality/Review",
             fileName,
             fileBytes
     );
+
+    return documentStorageService.toOpportunityRelativePath(
+            opportunityId,
+            savedPath
+    );
 }
+
 
 }

@@ -1,1877 +1,3094 @@
 package com.projectestimation.backend.projectmetrics.calculator;
 
 import java.util.ArrayList;
+
 import java.util.HashSet;
+
 import java.util.List;
+
 import java.util.Set;
 
+import java.time.DayOfWeek;
+
+import java.time.LocalDate;
+
 import org.springframework.stereotype.Component;
+
 import org.springframework.transaction.annotation.Transactional;
 
-import com.projectestimation.backend.common.exception.ResourceNotFoundException;
-import com.projectestimation.backend.estimation.model.EstimationAnalysis;
-import com.projectestimation.backend.estimation.repository.EstimationAnalysisRepository;
-import com.projectestimation.backend.opportunity.model.Opportunity;
-import com.projectestimation.backend.opportunity.repository.OpportunityRepository;
-import com.projectestimation.backend.projectmetrics.dto.AnalysisMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.CodingMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.DesignMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.OtherActivityMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.ProjectMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.QualityMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.SitMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.SprintMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.SummaryMetricsResponse;
-import com.projectestimation.backend.projectschedule.model.ProjectSchedule;
-import com.projectestimation.backend.projectschedule.model.ProjectScheduleTask;
-import com.projectestimation.backend.projectschedule.model.ProjectScheduleTaskBreakdown;
-import com.projectestimation.backend.projectschedule.repository.ProjectScheduleRepository;
-import com.projectestimation.backend.proposal.repository.ProposalRepository;
-import com.projectestimation.backend.testcase.model.TestCase;
-import com.projectestimation.backend.testcase.model.TestCaseScenario;
-import com.projectestimation.backend.testcase.model.TestCaseStep;
-import com.projectestimation.backend.testcase.repository.TestCaseRepository;
-
 import com.fasterxml.jackson.core.type.TypeReference;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.projectestimation.backend.common.exception.ResourceNotFoundException;
+
+import com.projectestimation.backend.estimation.model.EstimationAnalysis;
+
+import com.projectestimation.backend.estimation.model.EstimationUseCase;
+
+import com.projectestimation.backend.estimation.repository.EstimationAnalysisRepository;
+
+import com.projectestimation.backend.estimation.repository.EstimationUseCaseRepository;
+
+import com.projectestimation.backend.opportunity.model.Opportunity;
+
+import com.projectestimation.backend.opportunity.repository.OpportunityRepository;
+
+import com.projectestimation.backend.projectmetrics.dto.AnalysisMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.CodingMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.DesignMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.OtherActivityMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.ProjectMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.QualityMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.SitMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.SprintMetricsResponse;
+
+import com.projectestimation.backend.projectmetrics.dto.SummaryMetricsResponse;
+
+import com.projectestimation.backend.projectschedule.model.ProjectSchedule;
+
+import com.projectestimation.backend.projectschedule.model.ProjectScheduleTask;
+
+import com.projectestimation.backend.projectschedule.model.ProjectScheduleTaskBreakdown;
+
+import com.projectestimation.backend.projectschedule.repository.ProjectScheduleRepository;
+
+import com.projectestimation.backend.proposal.repository.ProposalRepository;
+
 import com.projectestimation.backend.review.dto.ReviewFindingDto;
+
 import com.projectestimation.backend.review.model.DocumentReview;
+
 import com.projectestimation.backend.review.model.DocumentReviewType;
+
 import com.projectestimation.backend.review.repository.DocumentReviewRepository;
 
+import com.projectestimation.backend.testcase.model.TestCase;
+
+import com.projectestimation.backend.testcase.model.TestCaseScenario;
+
+import com.projectestimation.backend.testcase.model.TestCaseStep;
+
+import com.projectestimation.backend.testcase.repository.TestCaseRepository;
+
+import net.sourceforge.plantuml.utils.Log;
+
 @Component
+
 public class ProjectMetricsCalculator {
 
-    private final OpportunityRepository opportunityRepository;
+      private final OpportunityRepository opportunityRepository;
 
-    private final EstimationAnalysisRepository estimationAnalysisRepository;
+      private final EstimationAnalysisRepository estimationAnalysisRepository;
 
-    private final ProposalRepository proposalRepository;
+      private final EstimationUseCaseRepository estimationUseCaseRepository;
 
-    private final ProjectScheduleRepository projectScheduleRepository;
-    
-    private final TestCaseRepository testCaseRepository;
-    
-    private final DocumentReviewRepository documentReviewRepository;
+      private final ProposalRepository proposalRepository;
 
-    private final ObjectMapper objectMapper;
+      private final ProjectScheduleRepository projectScheduleRepository;
 
-    public ProjectMetricsCalculator(
-            OpportunityRepository opportunityRepository,
-            EstimationAnalysisRepository estimationAnalysisRepository,
-            ProposalRepository proposalRepository,
-            ProjectScheduleRepository projectScheduleRepository,
-            TestCaseRepository testCaseRepository,
-            DocumentReviewRepository documentReviewRepository,
-            ObjectMapper objectMapper) {
-    	
-        this.opportunityRepository = opportunityRepository;
-        this.estimationAnalysisRepository = estimationAnalysisRepository;
-        this.proposalRepository = proposalRepository;
-        this.projectScheduleRepository = projectScheduleRepository;
-        this.testCaseRepository = testCaseRepository;
-        this.documentReviewRepository = documentReviewRepository;
-        this.objectMapper = objectMapper;
-    }
+      private final TestCaseRepository testCaseRepository;
 
-    @Transactional(readOnly = true)
-    public ProjectMetricsResponse calculate(
-            Long opportunityId) {
+      private final DocumentReviewRepository documentReviewRepository;
 
-    	Opportunity opportunity =
-    	        opportunityRepository.findById(opportunityId)
-    	        .orElseThrow(() ->
-    	                new ResourceNotFoundException("Opportunity not found"));
+      private final ObjectMapper objectMapper;
 
-    	EstimationAnalysis analysis =
-    	        estimationAnalysisRepository
-    	        .findByOpportunityId(opportunityId)
-    	        .orElseThrow(() ->
-    	                new ResourceNotFoundException("Estimation not found"));
+      public ProjectMetricsCalculator(
+
+              OpportunityRepository opportunityRepository,
+
+              EstimationAnalysisRepository estimationAnalysisRepository,
+
+              EstimationUseCaseRepository estimationUseCaseRepository,
+
+              ProposalRepository proposalRepository,
+
+              ProjectScheduleRepository projectScheduleRepository,
+
+              TestCaseRepository testCaseRepository,
+
+              DocumentReviewRepository documentReviewRepository,
+
+              ObjectMapper objectMapper) {
+
+          this.opportunityRepository = opportunityRepository;
+
+          this.estimationAnalysisRepository = estimationAnalysisRepository;
+
+          this.proposalRepository = proposalRepository;
+
+          this.projectScheduleRepository = projectScheduleRepository;
+
+          this.testCaseRepository = testCaseRepository;
+
+          this.documentReviewRepository = documentReviewRepository;
+
+          this.objectMapper = objectMapper;
+
+          this.estimationUseCaseRepository = estimationUseCaseRepository;
+
+      }
+
+      @Transactional(readOnly = true)
+
+      public ProjectMetricsResponse calculate(
+
+              Long opportunityId) {
+
+      	Opportunity opportunity =
+
+      	        opportunityRepository.findById(opportunityId)
+
+      	        .orElseThrow(() ->
+
+      	                new ResourceNotFoundException("Opportunity not found"));
+
+      	EstimationAnalysis analysis =
+
+      	        estimationAnalysisRepository
+
+      	        .findByOpportunityId(opportunityId)
+
+      	        .orElseThrow(() ->
+
+      	                new ResourceNotFoundException("Estimation not found"));
+
+      	List<EstimationUseCase> estimationUseCases =
+
+      	        estimationUseCaseRepository.findByEstimationAnalysisId(
+
+      	                analysis.getId()
+
+      	        );
 
 //    	Proposal proposal =
+
 //    	        proposalRepository
+
 //    	        .findFirstByOpportunity_IdOrderByVersionDesc(opportunityId)
+
 //    	        .orElseThrow(() ->
+
 //    	                new ResourceNotFoundException("Proposal not found"));
 
-    	ProjectSchedule schedule =
-    	        projectScheduleRepository
-    	        .findByOpportunityIdWithTasks(opportunityId)
-    	        .orElseThrow(() ->
-    	                new ResourceNotFoundException("Project Schedule not found"));
+      	ProjectSchedule schedule =
 
-    	SummaryMetricsResponse summary =
-    	        new SummaryMetricsResponse();
-    	AnalysisMetricsResponse analysisResponse =
-    	        new AnalysisMetricsResponse();
-    	DesignMetricsResponse designResponse =
-    	        new DesignMetricsResponse();
-    	CodingMetricsResponse codingResponse =
-    	        new CodingMetricsResponse();
-    	SitMetricsResponse sitResponse =
-    	        new SitMetricsResponse();
-    	OtherActivityMetricsResponse otherActivityMetricsResponse =
-    	        calculateOtherActivity(schedule);
+      	        projectScheduleRepository
 
-    	QualityMetricsResponse qualityResponse =
-    	        new QualityMetricsResponse();
-    	
- 
-    	
-    	summary.setProjectName(
-    	        opportunity.getOpportunityName()
-    	);
+      	        .findByOpportunityIdWithTasks(opportunityId)
+
+      	        .orElseThrow(() ->
+
+      	                new ResourceNotFoundException("Project Schedule not found"));
+
+      	SummaryMetricsResponse summary =
+
+      	        new SummaryMetricsResponse();
+
+      	AnalysisMetricsResponse analysisResponse =
+
+      	        new AnalysisMetricsResponse();
+
+      	DesignMetricsResponse designResponse =
+
+      	        new DesignMetricsResponse();
+
+      	CodingMetricsResponse codingResponse =
+
+      	        new CodingMetricsResponse();
+
+      	SitMetricsResponse sitResponse =
+
+      	        new SitMetricsResponse();
+
+      	OtherActivityMetricsResponse otherActivityMetricsResponse =
+
+      	        calculateOtherActivity(schedule);
+
+      	QualityMetricsResponse qualityResponse =
+
+      	        new QualityMetricsResponse();
+
+      	summary.setProjectName(
+
+      	        opportunity.getOpportunityName()
+
+      	);
 
 //    	summary.setReleaseNo(
+
 //    	        proposal.getVersion()
+
 //    	);
-    	
-    	// Barsha: need to come later
-    	
-    	summary.setTotalPlannedEffortWithoutPm(
-    	        schedule.getEstimatedHours()
-    	);
 
-    	summary.setTotalPlannedEffort(
-    	        schedule.getEstimatedHours()
-    	);
-    	
-    	summary.setPlannedDuration(
-    	        schedule.getDurationDays()
-    	);
-    	
-    	summary.setOriginalSize(
-    	        analysis.getUcp()
-    	);
-    	
-    	summary.setActualSize(
-    	        analysis.getUcp()
-    	);
-    	
-    	summary.setSizeVariance(
-
-    	        calculateSizeVariance(
-
-    	                summary.getOriginalSize(),
-
-    	                summary.getActualSize()
-
-    	        )
+      	// Barsha: need to come later
 
-    	);
-    	
-    	summary.setTotalActualEffortWithoutPm(
-    	        calculateActualTotalEffort(schedule)
-    	);
 
-    	summary.setTotalActualEffort(
-    	        summary.getTotalActualEffortWithoutPm()
-    	);
-    	
-    	summary.setEffortVariance(
 
-    	        calculateEffortVariance(
+      	summary.setTotalPlannedEffortWithoutPm(
 
-    	                summary.getTotalPlannedEffort(),
+               calculatePlannedTotalEffort(schedule)
 
-    	                summary.getTotalActualEffort()
+       );
 
-    	        )
+      	summary.setTotalPlannedEffort(
 
-    	);
-    	
-    	summary.setActualDuration(
-    	        calculateActualDuration(schedule)
-    	);
-    	
-    	summary.setScheduleVariance(
+               summary.getTotalPlannedEffortWithoutPm()
 
-    	        calculateScheduleVariance(
+       );
 
-    	                summary.getPlannedDuration(),
+      	summary.setPlannedDuration(
 
-    	                summary.getActualDuration()
+      	        schedule.getDurationDays()
 
-    	        )
+      	);
 
-    	);
-    	
-    	summary.setActualOverallProductivity(
+      	summary.setOriginalSize(
 
-    	        calculateProductivity(
+               calculateTotalUseCaseUcp(estimationUseCases)
 
-    	                summary.getActualSize(),
+       );
 
-    	                summary.getTotalActualEffort()
+       summary.setActualSize(
 
-    	        )
+               calculateActualUseCaseSize(
 
-    	);
-    	
-    	ProjectScheduleTask uatTask =
-    	        getUatTask(schedule);
+                       estimationUseCases,
 
-    	Double plannedUatEffort =
-    	        calculateTaskEffort(
-    	                uatTask.getDuration(),
-    	                schedule
-    	        );
+                       schedule
 
-    	Integer actualUatDuration =
-    	        getActualTaskDuration(uatTask);
+               )
 
-    	Double actualUatEffort =
-    	        calculateTaskEffort(
-    	                actualUatDuration,
-    	                schedule
-    	        );
+       );
 
-    	qualityResponse.setPlannedUatEffort(
-    	        plannedUatEffort
-    	);
+       summary.setSizeVariance(
 
-    	qualityResponse.setActualUatEffort(
-    	        actualUatEffort
-    	);
-    	
-    	ProjectScheduleTask analysisTask =
-    	        getAnalysisTask(schedule);
+      	        calculateSizeVariance(
 
-    	analysisResponse.setPlannedDuration(
-    	        analysisTask.getDuration()
-    	);
-    	
-    	Integer actualAnalysisDuration =
-    	        getActualTaskDuration(analysisTask);
+      	                summary.getOriginalSize(),
 
-    	analysisResponse.setActualDuration(
-    	        actualAnalysisDuration
-    	);
-    	
-    	analysisResponse.setScheduleVariance(
+      	                summary.getActualSize()
 
-    	        calculateScheduleVariance(
+      	        )
 
-    	                analysisResponse.getPlannedDuration(),
+      	);
 
-    	                analysisResponse.getActualDuration()
+      	summary.setTotalActualEffortWithoutPm(
 
-    	        )
+      	        calculateActualTotalEffort(schedule)
 
-    	);
-    	
-    	analysisResponse.setPlannedEffort(
+      	);
 
-    	        calculateTaskEffort(
+      	summary.setTotalActualEffort(
 
-    	                analysisTask.getDuration(),
+      	        summary.getTotalActualEffortWithoutPm()
 
-    	                schedule
+      	);
 
-    	        )
+      	summary.setEffortVariance(
 
-    	);
-    	
-    	analysisResponse.setActualEffort(
-    	        calculateTaskEffort(
-    	                actualAnalysisDuration,
-    	                schedule
-    	        )
-    	);
-    	
-    	analysisResponse.setProductivity(
-
-    	        calculateProductivity(
-
-    	                analysis.getUcp(),
+      	        calculateEffortVariance(
 
-    	                analysisResponse.getActualEffort()
+      	                summary.getTotalPlannedEffort(),
 
-    	        )
+      	                summary.getTotalActualEffort()
 
-    	);
-    	
-    	analysisResponse.setEffortVariance(
-
-    	        calculateEffortVariance(
-
-    	                analysisResponse.getPlannedEffort(),
-
-    	                analysisResponse.getActualEffort()
-
-    	        )
-
-    	);
-    	
-    	analysisResponse.setEffortInAnalysis(null);
-
-    	// SRS Review Defects
-    	analysisResponse.setReviewDefects(
-    	        getReviewDefectCount(
-    	                opportunityId,
-    	                DocumentReviewType.SRS
-    	        )
-    	);
-
-    	analysisResponse.setReviewEffort(null);
-
-    	analysisResponse.setDefectDensity(null);
-
-    	analysisResponse.setDefectDetectionRate(null);
-
-    	analysisResponse.setDefectRate(null);
-    	
-    	ProjectScheduleTask designTask =
-    	        getDesignTask(schedule);
-    	
-    	designResponse.setPlannedDuration(
-    	        designTask.getDuration()
-    	);
-
-    	Integer actualDesignDuration =
-    	        getActualTaskDuration(designTask);
-
-    	designResponse.setActualDuration(
-    	        actualDesignDuration
-    	);
-
-    	designResponse.setScheduleVariance(
-    	        calculateScheduleVariance(
-    	                designResponse.getPlannedDuration(),
-    	                designResponse.getActualDuration()
-    	        )
-    	);
-
-    	designResponse.setPlannedEffort(
-    	        calculateTaskEffort(
-    	                designTask.getDuration(),
-    	                schedule
-    	        )
-    	);
-
-    	designResponse.setActualEffort(
-    	        calculateTaskEffort(
-    	                actualDesignDuration,
-    	                schedule
-    	        )
-    	);
-
-    	designResponse.setProductivity(
-    	        calculateProductivity(
-    	                analysis.getUcp(),
-    	                designResponse.getActualEffort()
-    	        )
-    	);
-
-    	designResponse.setEffortVariance(
-    	        calculateEffortVariance(
-    	                designResponse.getPlannedEffort(),
-    	                designResponse.getActualEffort()
-    	        )
-    	);
-    	
-    	designResponse.setEffortInAnalysis(null);
-
-    	// SDD Review Defects
-    	designResponse.setReviewDefects(
-    	        getReviewDefectCount(
-    	                opportunityId,
-    	                DocumentReviewType.SDD
-    	        )
-    	);
-
-    	designResponse.setReviewEffort(null);
-
-    	designResponse.setDefectDensity(null);
-
-    	designResponse.setDefectDetectionRate(null);
-
-    	designResponse.setDefectRate(null);
-    	
-    	codingResponse.setPlannedDuration(
-    	        getCodingTaskDuration(schedule)
-    	);
-    	
-    	Integer actualCodingDuration =
-    	        getCodingTasks(schedule)
-    	                .stream()
-    	                .mapToInt(this::getActualTaskDuration)
-    	                .sum();
-
-    	codingResponse.setActualDuration(
-    	        actualCodingDuration
-    	);
-    	
-    	codingResponse.setScheduleVariance(
-    	        calculateScheduleVariance(
-    	                codingResponse.getPlannedDuration(),
-    	                codingResponse.getActualDuration()
-    	        )
-    	);
-    	
-    	codingResponse.setPlannedEffort(
-    	        calculateCodingPlannedEffort(schedule)
-    	);
-    	
-    	codingResponse.setActualEffort(
-    	        calculateTaskEffort(
-    	                actualCodingDuration,
-    	                schedule
-    	        )
-    	);
-    	
-    	codingResponse.setCodingEffort(
-    	        calculateBreakdownEffort(
-    	                schedule,
-    	                "Coding")
-    	);
-    	
-    	codingResponse.setCodeReviewEffort(
-    	        calculateBreakdownEffort(
-    	                schedule,
-    	                "Code Review")
-    	);
-    	
-    	codingResponse.setUnitTestingEffort(
-    	        calculateBreakdownEffort(
-    	                schedule,
-    	                "Unit Testing")
-    	);
-    	
-    	codingResponse.setProductivity(
-
-    	        calculateProductivity(
-
-    	                analysis.getUcp(),
-
-    	                codingResponse.getActualEffort()
-
-    	        )
-
-    	);
-    	
-    	codingResponse.setEffortVariance(
-
-    	        calculateEffortVariance(
-
-    	                codingResponse.getPlannedEffort(),
-
-    	                codingResponse.getActualEffort()
-
-    	        )
-
-    	);
-    	
-    	ProjectScheduleTask sitTask =
-    	        getSitTask(schedule);
-    	
-    	Integer actualSitDuration =
-    	        getActualTaskDuration(sitTask);
-    	
-    	sitResponse.setPlannedDuration(
-    	        sitTask.getDuration()
-    	);
-    	
-    	sitResponse.setActualDuration(
-    	        actualSitDuration
-    	);
-    	
-    	sitResponse.setScheduleVariance(
-
-    	        calculateScheduleVariance(
-
-    	                sitResponse.getPlannedDuration(),
-
-    	                sitResponse.getActualDuration()
-
-    	        )
-
-    	);
-    	
-    	sitResponse.setPlannedEffort(
-
-    	        calculateTaskEffort(
-
-    	                sitTask.getDuration(),
-
-    	                schedule
-
-    	        )
-
-    	);
-    	
-    	sitResponse.setActualEffort(
-    	        calculateTaskEffort(
-    	                actualSitDuration,
-    	                schedule
-    	        )
-    	);
-    	
-    	sitResponse.setEffortVariance(
-
-    	        calculateEffortVariance(
-
-    	                sitResponse.getPlannedEffort(),
-
-    	                sitResponse.getActualEffort()
-
-    	        )
-
-    	);
-    	
-    	sitResponse.setTestExecutionEffort(
-    	        calculateBreakdownEffort(
-    	                schedule,
-    	                "Testing"
-    	        )
-    	);
-    	
-    	populateTestCaseMetrics(opportunityId, sitResponse);
-    	
-    	sitResponse.setSitEffort(
-    	        calculateSitEffort(schedule)
-    	);
-    	
-    	List<SprintMetricsResponse> sprintMetrics =
-    	        calculateSprintMetrics(
-    	                schedule,
-    	                analysis.getUcp(),
-    	                summary,
-    	                qualityResponse,
-    	                analysisResponse,
-    	                designResponse,
-    	                codingResponse,
-    	                sitResponse,
-    	                otherActivityMetricsResponse
-    	        );
-    	
-    	ProjectMetricsResponse response =
-    	        new ProjectMetricsResponse();
-
-    	response.setSummary(summary);
-    	response.setQuality(qualityResponse);
-
-    	// Overall / cumulative metrics
-    	response.setAnalysis(analysisResponse);
-    	response.setDesign(designResponse);
-    	response.setCoding(codingResponse);
-    	response.setSit(sitResponse);
-    	response.setOtherActivity(otherActivityMetricsResponse);
-
-    	// Individual coding sprint metrics
-    	response.setSprints(sprintMetrics);
-
-    	return response;
+      	        )
+
+      	);
+
+      	summary.setActualDuration(
+
+      	        calculateActualDuration(schedule)
+
+      	);
+
+      	summary.setScheduleVariance(
+
+      	        calculateScheduleVariance(
+
+      	                summary.getPlannedDuration(),
+
+      	                summary.getActualDuration()
+
+      	        )
+
+      	);
+
+      	summary.setActualOverallProductivity(
+
+      	        calculateProductivity(
+
+      	                summary.getActualSize(),
+
+      	                summary.getTotalActualEffort()
+
+      	        )
+
+      	);
+
+      	ProjectScheduleTask uatTask =
+
+      	        getUatTask(schedule);
+
+      	Double plannedUatEffort =
+
+      	        calculateTaskEffort(
+
+      	                uatTask.getDuration(),
+
+      	                schedule
+
+      	        );
+
+      	Integer actualUatDuration =
+
+      	        getActualTaskDuration(uatTask);
+
+      	Double actualUatEffort =
+
+      	        calculateTaskEffort(
+
+      	                actualUatDuration,
+
+      	                schedule
+
+      	        );
+
+      	qualityResponse.setPlannedUatEffort(
+
+      	        plannedUatEffort
+
+      	);
+
+      	qualityResponse.setActualUatEffort(
+
+      	        actualUatEffort
+
+      	);
+
+      	ProjectScheduleTask analysisTask =
+
+      	        getAnalysisTask(schedule);
+
+      	analysisResponse.setPlannedDuration(
+
+      	        analysisTask.getDuration()
+
+      	);
+
+      	Integer actualAnalysisDuration =
+
+      	        getActualTaskDuration(analysisTask);
+
+      	analysisResponse.setActualDuration(
+
+      	        actualAnalysisDuration
+
+      	);
+
+      	analysisResponse.setScheduleVariance(
+
+      	        calculateScheduleVariance(
+
+      	                analysisResponse.getPlannedDuration(),
+
+      	                analysisResponse.getActualDuration()
+
+      	        )
+
+      	);
+
+      	analysisResponse.setPlannedEffort(
+
+      	        calculateTaskEffort(
+
+      	                analysisTask.getDuration(),
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	analysisResponse.setActualEffort(
+
+      	        calculateTaskEffort(
+
+      	                actualAnalysisDuration,
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	analysisResponse.setProductivity(
+
+      	        calculateProductivity(
+
+      	                analysis.getUcp(),
+
+      	                analysisResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	analysisResponse.setEffortVariance(
+
+      	        calculateEffortVariance(
+
+      	                analysisResponse.getPlannedEffort(),
+
+      	                analysisResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	analysisResponse.setEffortInAnalysis(null);
+
+      	// SRS Review Defects
+
+      	analysisResponse.setReviewDefects(
+
+      	        getReviewDefectCount(
+
+      	                opportunityId,
+
+      	                DocumentReviewType.SRS
+
+      	        )
+
+      	);
+
+      	analysisResponse.setReviewEffort(null);
+
+      	analysisResponse.setDefectDensity(null);
+
+      	analysisResponse.setDefectDetectionRate(null);
+
+      	analysisResponse.setDefectRate(null);
+
+      	ProjectScheduleTask designTask =
+
+      	        getDesignTask(schedule);
+
+      	designResponse.setPlannedDuration(
+
+      	        designTask.getDuration()
+
+      	);
+
+      	Integer actualDesignDuration =
+
+      	        getActualTaskDuration(designTask);
+
+      	designResponse.setActualDuration(
+
+      	        actualDesignDuration
+
+      	);
+
+      	designResponse.setScheduleVariance(
+
+      	        calculateScheduleVariance(
+
+      	                designResponse.getPlannedDuration(),
+
+      	                designResponse.getActualDuration()
+
+      	        )
+
+      	);
+
+      	designResponse.setPlannedEffort(
+
+      	        calculateTaskEffort(
+
+      	                designTask.getDuration(),
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	designResponse.setActualEffort(
+
+      	        calculateTaskEffort(
+
+      	                actualDesignDuration,
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	designResponse.setProductivity(
+
+      	        calculateProductivity(
+
+      	                analysis.getUcp(),
+
+      	                designResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	designResponse.setEffortVariance(
+
+      	        calculateEffortVariance(
+
+      	                designResponse.getPlannedEffort(),
+
+      	                designResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	designResponse.setEffortInAnalysis(null);
+
+      	// SDD Review Defects
+
+      	designResponse.setReviewDefects(
+
+      	        getReviewDefectCount(
+
+      	                opportunityId,
+
+      	                DocumentReviewType.SDD
+
+      	        )
+
+      	);
+
+      	designResponse.setReviewEffort(null);
+
+      	designResponse.setDefectDensity(null);
+
+      	designResponse.setDefectDetectionRate(null);
+
+      	designResponse.setDefectRate(null);
+
+      	codingResponse.setPlannedDuration(
+
+      	        getCodingTaskDuration(schedule)
+
+      	);
+
+      	Integer actualCodingDuration =
+
+      	        getCodingTasks(schedule)
+
+      	                .stream()
+
+      	                .mapToInt(this::getActualTaskDuration)
+
+      	                .sum();
+
+      	codingResponse.setActualDuration(
+
+      	        actualCodingDuration
+
+      	);
+
+      	codingResponse.setScheduleVariance(
+
+      	        calculateScheduleVariance(
+
+      	                codingResponse.getPlannedDuration(),
+
+      	                codingResponse.getActualDuration()
+
+      	        )
+
+      	);
+
+      	codingResponse.setPlannedEffort(
+
+      	        calculateCodingPlannedEffort(schedule)
+
+      	);
+
+      	codingResponse.setActualEffort(
+
+      	        calculateTaskEffort(
+
+      	                actualCodingDuration,
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	codingResponse.setCodingEffort(
+
+      	        calculateBreakdownEffort(
+
+      	                schedule,
+
+      	                "Coding")
+
+      	);
+
+      	codingResponse.setCodeReviewEffort(
+
+      	        calculateBreakdownEffort(
+
+      	                schedule,
+
+      	                "Code Review")
+
+      	);
+
+      	codingResponse.setUnitTestingEffort(
+
+      	        calculateBreakdownEffort(
+
+      	                schedule,
+
+      	                "Unit Testing")
+
+      	);
+
+      	codingResponse.setProductivity(
+
+      	        calculateProductivity(
+
+      	                analysis.getUcp(),
+
+      	                codingResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	codingResponse.setEffortVariance(
+
+      	        calculateEffortVariance(
+
+      	                codingResponse.getPlannedEffort(),
+
+      	                codingResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	ProjectScheduleTask sitTask =
+
+      	        getSitTask(schedule);
+
+      	Integer actualSitDuration =
+
+      	        getActualTaskDuration(sitTask);
+
+      	sitResponse.setPlannedDuration(
+
+      	        sitTask.getDuration()
+
+      	);
+
+      	sitResponse.setActualDuration(
+
+      	        actualSitDuration
+
+      	);
+
+      	sitResponse.setScheduleVariance(
+
+      	        calculateScheduleVariance(
+
+      	                sitResponse.getPlannedDuration(),
+
+      	                sitResponse.getActualDuration()
+
+      	        )
+
+      	);
+
+      	sitResponse.setPlannedEffort(
+
+      	        calculateTaskEffort(
+
+      	                sitTask.getDuration(),
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	sitResponse.setActualEffort(
+
+      	        calculateTaskEffort(
+
+      	                actualSitDuration,
+
+      	                schedule
+
+      	        )
+
+      	);
+
+      	sitResponse.setEffortVariance(
+
+      	        calculateEffortVariance(
+
+      	                sitResponse.getPlannedEffort(),
+
+      	                sitResponse.getActualEffort()
+
+      	        )
+
+      	);
+
+      	sitResponse.setTestExecutionEffort(
+
+      	        calculateBreakdownEffort(
+
+      	                schedule,
+
+      	                "Testing"
+
+      	        )
+
+      	);
+
+      	populateTestCaseMetrics(opportunityId, sitResponse);
+
+      	sitResponse.setSitEffort(
+
+      	        calculateSitEffort(schedule)
+
+      	);
+
+      	List<SprintMetricsResponse> sprintMetrics =
+
+      	        calculateSprintMetrics(
+
+      	                schedule,
+
+      	                analysis.getUcp(),
+
+      	                estimationUseCases,
+
+      	                summary,
+
+      	                qualityResponse,
+
+      	                analysisResponse,
+
+      	                designResponse,
+
+      	                codingResponse,
+
+      	                sitResponse,
+
+      	                otherActivityMetricsResponse
+
+      	        );
+
+      	ProjectMetricsResponse response =
+
+      	        new ProjectMetricsResponse();
+
+      	response.setSummary(summary);
+
+      	response.setQuality(qualityResponse);
+
+      	// Overall / cumulative metrics
+
+      	response.setAnalysis(analysisResponse);
+
+      	response.setDesign(designResponse);
+
+      	response.setCoding(codingResponse);
+
+      	response.setSit(sitResponse);
+
+      	response.setOtherActivity(otherActivityMetricsResponse);
+
+      	// Individual coding sprint metrics
+
+      	response.setSprints(sprintMetrics);
+
+      	return response;
+
+      }
+
+      private double calculatePlannedEffort(
+
+              ProjectSchedule schedule) {
+
+          return schedule.getEstimatedHours();
+
+      }
+
+      private int calculateActualDuration(
+
+              ProjectSchedule schedule) {
+
+          return schedule.getTasks()
+
+                  .stream()
+
+                  .mapToInt(this::getActualTaskDuration)
+
+                  .sum();
+
+      }
+
+      private Double calculatePlannedTotalEffort(ProjectSchedule schedule) {
+    if (schedule.getTasks() == null) {
+        return 0.0;
     }
-    
-    private double calculatePlannedEffort(
-            ProjectSchedule schedule) {
 
-        return schedule.getEstimatedHours();
+    return schedule.getTasks().stream()
+            .filter(task -> task.getTaskBreakdowns() != null)
+            .flatMap(task -> task.getTaskBreakdowns().stream())
+            .mapToDouble(breakdown ->
+                    countWorkingDays(
+                            breakdown.getPlannedStartDate(),
+                            breakdown.getPlannedEndDate()
+                    ) * schedule.getWorkingHoursPerDay()
+            )
+            .sum();
+}
+
+private Double calculateActualTotalEffort(ProjectSchedule schedule) {
+
+    if (schedule.getTasks() == null) {
+        return 0.0;
     }
-    
-    private int calculateActualDuration(
-            ProjectSchedule schedule) {
 
-        return schedule.getTasks()
-                .stream()
-                .mapToInt(this::getActualTaskDuration)
-                .sum();
-    }
-    
-    private Double calculateActualTotalEffort(
-            ProjectSchedule schedule) {
+    double workingHoursPerDay =
+            schedule.getWorkingHoursPerDay() != null
+                    ? schedule.getWorkingHoursPerDay()
+                    : 8.0;
 
-        return schedule.getTasks()
-                .stream()
-                .filter(task -> {
-                    String taskName =
-                            normalizeTaskName(task.getTaskName());
+    return schedule.getTasks().stream()
+            .filter(task -> task.getTaskBreakdowns() != null)
+            .flatMap(task -> task.getTaskBreakdowns().stream())
+            .mapToDouble(breakdown ->
+                    countWorkingDays(
+                            breakdown.getActualStartDate(),
+                            breakdown.getActualEndDate()
+                    ) * workingHoursPerDay
+            )
+            .sum();
+}
 
-                    return !taskName.contains("project management")
-                            && !taskName.equals("pm");
-                })
-                .mapToDouble(task ->
-                        calculateTaskEffort(
-                                getActualTaskDuration(task),
-                                schedule
-                        ))
-                .sum();
-    }
-    private int calculatePlannedDuration(
-            ProjectSchedule schedule) {
+   /**
 
-        return schedule.getDurationDays();
-    }
-    
-    
+    * Counts weekdays inclusively. Saturdays and Sundays are excluded.
 
-    private Double calculateSizeVariance(
-            Double originalSize,
-            Double actualSize) {
+    * Missing dates contribute zero because no working-day interval is recorded.
 
-        if (originalSize == null || originalSize == 0) {
-            return 0.0;
-        }
+    */
 
-        return ((actualSize - originalSize) * 100)
-                / originalSize;
-    }
-    
-    private Double calculateEffortVariance(
-            Double plannedEffort,
-            Double actualEffort) {
+   private int countWorkingDays(LocalDate startDate, LocalDate endDate) {
 
-        if (plannedEffort == null || plannedEffort == 0) {
-            return 0.0;
-        }
+       if (startDate == null || endDate == null || endDate.isBefore(startDate)) {
 
-        return ((actualEffort - plannedEffort) * 100)
-                / plannedEffort;
-    }
-    
-    private Double calculateScheduleVariance(
-            Integer plannedDuration,
-            Integer actualDuration) {
+           return 0;
 
-        if (plannedDuration == null || plannedDuration == 0) {
-            return 0.0;
-        }
+       }
 
-        return ((actualDuration - plannedDuration) * 100.0)
-                / plannedDuration;
-    }
-    
-    private Double calculateProductivity(
-            Double actualSize,
-            Double actualEffort) {
+       int workingDays = 0;
 
-        if (actualEffort == null || actualEffort == 0) {
-            return 0.0;
-        }
+       LocalDate date = startDate;
 
-        return actualSize / actualEffort;
-    }
-    
-    private String normalizeTaskName(String taskName) {
-        return taskName == null
-                ? ""
-                : taskName.trim().toLowerCase();
-    }
-    
-    private ProjectScheduleTask getAnalysisTask(
+       while (!date.isAfter(endDate)) {
+
+           DayOfWeek day = date.getDayOfWeek();
+
+           if (day != DayOfWeek.SATURDAY && day != DayOfWeek.SUNDAY) {
+
+               workingDays++;
+
+           }
+
+           date = date.plusDays(1);
+
+       }
+
+       return workingDays;
+
+   }
+
+   private int calculatePlannedDuration(
+
+              ProjectSchedule schedule) {
+
+          return schedule.getDurationDays();
+
+      }
+
+      private Double calculateSizeVariance(
+
+              Double originalSize,
+
+              Double actualSize) {
+
+          if (originalSize == null || originalSize == 0) {
+
+              return 0.0;
+
+          }
+
+          return ((actualSize - originalSize) * 100)
+
+                  / originalSize;
+
+      }
+
+      private Double calculateEffortVariance(
+
+              Double plannedEffort,
+
+              Double actualEffort) {
+
+          if (plannedEffort == null || plannedEffort == 0) {
+
+              return 0.0;
+
+          }
+
+          return ((actualEffort - plannedEffort) * 100)
+
+                  / plannedEffort;
+
+      }
+
+      private Double calculateScheduleVariance(
+
+              Integer plannedDuration,
+
+              Integer actualDuration) {
+
+          if (plannedDuration == null || plannedDuration == 0) {
+
+              return 0.0;
+
+          }
+
+          return ((actualDuration - plannedDuration) * 100.0)
+
+                  / plannedDuration;
+
+      }
+
+      private Double calculateProductivity(
+
+              Double actualSize,
+
+              Double actualEffort) {
+
+          if (actualEffort == null || actualEffort == 0) {
+
+              return 0.0;
+
+          }
+
+          return actualSize / actualEffort;
+
+      }
+
+      private String normalizeTaskName(String taskName) {
+
+          return taskName == null
+
+                  ? ""
+
+                  : taskName.trim().toLowerCase();
+
+      }
+
+      private ProjectScheduleTask getAnalysisTask(
+
+          ProjectSchedule schedule) {
+
+      return schedule.getTasks()
+
+              .stream()
+
+              .filter(task -> {
+
+                  String taskName =
+
+                          normalizeTaskName(task.getTaskName());
+
+                  return taskName.equals("requirement analysis")
+
+                          || taskName.contains("requirement gathering")
+
+                          || taskName.contains("analysis");
+
+              })
+
+              .findFirst()
+
+              .orElseThrow(() ->
+
+                      new ResourceNotFoundException(
+
+                              "Requirement Analysis task not found"));
+
+}
+
+      /**
+       * Returns the inclusive weekday duration across a task's breakdowns.
+       * Parent task dates/duration may be empty; breakdown dates are the
+       * authoritative schedule values used by Project Metrics.
+       */
+      private int getTaskBreakdownWorkingDays(
+              ProjectScheduleTask task,
+              boolean actual) {
+
+          if (task == null || task.getTaskBreakdowns() == null) {
+              return 0;
+          }
+
+          return task.getTaskBreakdowns().stream()
+                  .mapToInt(breakdown -> countWorkingDays(
+                          actual
+                                  ? breakdown.getActualStartDate()
+                                  : breakdown.getPlannedStartDate(),
+                          actual
+                                  ? breakdown.getActualEndDate()
+                                  : breakdown.getPlannedEndDate()
+                  ))
+                  .sum();
+      }
+
+      private Double calculateTaskEffort(
+        Integer duration,
         ProjectSchedule schedule) {
 
-    return schedule.getTasks()
-            .stream()
-            .filter(task -> {
-                String taskName =
-                        normalizeTaskName(task.getTaskName());
+    if (duration == null || duration <= 0) {
+        return 0.0;
+    }
 
-                return taskName.equals("requirement analysis")
-                        || taskName.contains("requirement gathering")
-                        || taskName.contains("analysis");
-            })
-            .findFirst()
-            .orElseThrow(() ->
-                    new ResourceNotFoundException(
-                            "Requirement Analysis task not found"));
+    return duration * 8.0;
 }
-    
-    private Double calculateTaskEffort(
-            Integer duration,
-            ProjectSchedule schedule) {
 
-        return duration
-                * schedule.getWorkingHoursPerDay()
-                * schedule.getTeamSize().doubleValue()
-                * 1.0;
-    }
-    
-    private ProjectScheduleTask getDesignTask(
-        ProjectSchedule schedule) {
+      private ProjectScheduleTask getDesignTask(
 
-    return schedule.getTasks()
-            .stream()
-            .filter(task ->
-                    normalizeTaskName(task.getTaskName())
-                            .equals("solution design"))
-            .findFirst()
-            .orElseGet(() ->
-                    schedule.getTasks()
-                            .stream()
-                            .filter(task ->
-                                    normalizeTaskName(task.getTaskName())
-                                            .contains("design"))
-                            .findFirst()
-                            .orElseThrow(() ->
-                                    new ResourceNotFoundException(
-                                            "Design task not found")));
+          ProjectSchedule schedule) {
+
+      return schedule.getTasks()
+
+              .stream()
+
+              .filter(task ->
+
+                      normalizeTaskName(task.getTaskName())
+
+                              .equals("solution design"))
+
+              .findFirst()
+
+              .orElseGet(() ->
+
+                      schedule.getTasks()
+
+                              .stream()
+
+                              .filter(task ->
+
+                                      normalizeTaskName(task.getTaskName())
+
+                                              .contains("design"))
+
+                              .findFirst()
+
+                              .orElseThrow(() ->
+
+                                      new ResourceNotFoundException(
+
+                                              "Design task not found")));
+
 }
-    
-    private Integer getBreakdownDuration(
-            ProjectSchedule schedule,
-            String activityName) {
-
-        return schedule.getTasks()
-                .stream()
-                .flatMap(task -> task.getTaskBreakdowns().stream())
-                .filter(b ->
-                        b.getActivityName()
-                                .equalsIgnoreCase(activityName))
-                .map(ProjectScheduleTaskBreakdown::getDuration)
-                .reduce(0, Integer::sum);
-    }
-    
-    private Integer getCodingTaskDuration(
-            ProjectSchedule schedule) {
-
-        return schedule.getTasks()
-                .stream()
-                .filter(task ->
-                        task.getTaskBreakdowns()
-                                .stream()
-                                .anyMatch(b ->
-                                        b.getActivityName()
-                                                .equalsIgnoreCase("Coding")))
-                .map(ProjectScheduleTask::getDuration)
-                .reduce(0, Integer::sum);
-    }
-    
-    private List<ProjectScheduleTask> getCodingTasks(
-            ProjectSchedule schedule) {
-
-        return schedule.getTasks()
-                .stream()
-                .filter(task ->
-                        task.getTaskBreakdowns()
-                                .stream()
-                                .anyMatch(b ->
-                                        b.getActivityName()
-                                                .equalsIgnoreCase("Coding")))
-                .toList();
-    }
-    
-    private double calculateSprintRatio(
-            ProjectScheduleTask codingTask,
-            int totalCodingDuration) {
-
-        if (totalCodingDuration == 0) {
-            return 0.0;
-        }
-
-        return (double) codingTask.getDuration()
-                / totalCodingDuration;
-    }
-    
-    private Double proportionalValue(
-            Double totalValue,
-            double ratio) {
-
-        if (totalValue == null) {
-            return null;
-        }
-
-        return totalValue * ratio;
-    }
-    
-    private Integer proportionalInteger(
-            Integer totalValue,
-            double ratio) {
-
-        if (totalValue == null) {
-            return null;
-        }
-
-        return (int) Math.round(totalValue * ratio);
-    }
-    
-    private DesignMetricsResponse calculateSprintDesign(
-            DesignMetricsResponse overall,
-            Double ucp,
-            double ratio) {
-
-        DesignMetricsResponse sprint =
-                new DesignMetricsResponse();
-
-        sprint.setPlannedDuration(
-                proportionalDuration(
-                        overall.getPlannedDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setActualDuration(
-                proportionalDuration(
-                        overall.getActualDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setScheduleVariance(
-                calculateScheduleVariance(
-                        sprint.getPlannedDuration(),
-                        sprint.getActualDuration()
-                )
-        );
-
-        sprint.setPlannedEffort(
-                proportionalValue(
-                        overall.getPlannedEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setActualEffort(
-                proportionalValue(
-                        overall.getActualEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setProductivity(
-                calculateProductivity(
-                        proportionalValue(ucp, ratio),
-                        sprint.getActualEffort()
-                )
-        );
-
-        sprint.setEffortVariance(
-                calculateEffortVariance(
-                        sprint.getPlannedEffort(),
-                        sprint.getActualEffort()
-                )
-        );
-
-        sprint.setEffortInAnalysis(
-                proportionalValue(
-                        overall.getEffortInAnalysis(),
-                        ratio
-                )
-        );
-
-        sprint.setReviewDefects(
-                proportionalInteger(
-                        overall.getReviewDefects(),
-                        ratio
-                )
-        );
-
-        sprint.setReviewEffort(
-                proportionalValue(
-                        overall.getReviewEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setDefectDensity(null);
-        sprint.setDefectDetectionRate(null);
-        sprint.setDefectRate(null);
-
-        return sprint;
-    }
-    
-    private CodingMetricsResponse calculateSprintCoding(
-            ProjectScheduleTask codingTask,
-            ProjectSchedule schedule,
-            Double ucp) {
-
-        CodingMetricsResponse sprint =
-                new CodingMetricsResponse();
-
-        int duration =
-                codingTask.getDuration();
-
-        sprint.setPlannedDuration(duration);
-
-        Integer actualDuration =
-                getActualTaskDuration(codingTask);
-
-        sprint.setActualDuration(actualDuration);
-
-        sprint.setScheduleVariance(
-                calculateScheduleVariance(
-                        duration,
-                        actualDuration
-                )
-        );
-
-        Double plannedEffort =
-                calculateTaskEffort(
-                        duration,
-                        schedule
-                );
-
-        sprint.setPlannedEffort(plannedEffort);
-
-        sprint.setActualEffort(
-                calculateTaskEffort(
-                        actualDuration,
-                        schedule
-                )
-        );
-
-        sprint.setCodingEffort(
-                calculateTaskBreakdownEffort(
-                        codingTask,
-                        "Coding",
-                        schedule
-                )
-        );
-
-        sprint.setCodeReviewEffort(
-                calculateTaskBreakdownEffort(
-                        codingTask,
-                        "Code Review",
-                        schedule
-                )
-        );
-
-        sprint.setUnitTestingEffort(
-                calculateTaskBreakdownEffort(
-                        codingTask,
-                        "Unit Testing",
-                        schedule
-                )
-        );
-
-        sprint.setProductivity(
-                calculateProductivity(
-                        ucp,
-                        sprint.getCodingEffort()
-                )
-        );
-
-        sprint.setEffortVariance(
-                calculateEffortVariance(
-                        sprint.getPlannedEffort(),
-                        sprint.getActualEffort()
-                )
-        );
-
-        return sprint;
-    }
-    
-    private Double calculateTaskBreakdownEffort(
-            ProjectScheduleTask task,
-            String activityName,
-            ProjectSchedule schedule) {
-
-        Integer duration =
-                task.getTaskBreakdowns()
-                        .stream()
-                        .filter(b ->
-                                b.getActivityName()
-                                        .equalsIgnoreCase(activityName))
-                        .map(ProjectScheduleTaskBreakdown::getDuration)
-                        .reduce(0, Integer::sum);
-
-        return duration
-                * schedule.getWorkingHoursPerDay()
-                * schedule.getTeamSize().doubleValue()
-                * 1.0;
-    }
-    
-    private SitMetricsResponse calculateSprintSit(
-            SitMetricsResponse overall,
-            double ratio) {
-
-        SitMetricsResponse sprint =
-                new SitMetricsResponse();
-
-        sprint.setPlannedDuration(
-                proportionalDuration(
-                        overall.getPlannedDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setActualDuration(
-                proportionalDuration(
-                        overall.getActualDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setScheduleVariance(
-                calculateScheduleVariance(
-                        sprint.getPlannedDuration(),
-                        sprint.getActualDuration()
-                )
-        );
-
-        sprint.setPlannedEffort(
-                proportionalValue(
-                        overall.getPlannedEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setActualEffort(
-                proportionalValue(
-                        overall.getActualEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setEffortVariance(
-                calculateEffortVariance(
-                        sprint.getPlannedEffort(),
-                        sprint.getActualEffort()
-                )
-        );
-
-        sprint.setTotalTestConditions(
-                proportionalInteger(
-                        overall.getTotalTestConditions(),
-                        ratio
-                )
-        );
-
-        sprint.setTestCaseWritingEffort(
-                proportionalValue(
-                        overall.getTestCaseWritingEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setTestCaseReviewDefects(
-                proportionalInteger(
-                        overall.getTestCaseReviewDefects(),
-                        ratio
-                )
-        );
-
-        sprint.setTestCaseReviewEffort(
-                proportionalValue(
-                        overall.getTestCaseReviewEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setTestExecutionEffort(
-                proportionalValue(
-                        overall.getTestExecutionEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setTestCaseReviewDetectionRate(
-                overall.getTestCaseReviewDetectionRate()
-        );
-
-        sprint.setSitDefects(
-                proportionalInteger(
-                        overall.getSitDefects(),
-                        ratio
-                )
-        );
-
-        sprint.setSitEffort(
-                proportionalValue(
-                        overall.getSitEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setSitDetectionRate(
-                overall.getSitDetectionRate()
-        );
-
-        return sprint;
-    }
-    
-    private OtherActivityMetricsResponse calculateSprintOtherActivity(
-            OtherActivityMetricsResponse overall,
-            double ratio) {
-
-        OtherActivityMetricsResponse sprint =
-                new OtherActivityMetricsResponse();
-
-        sprint.setActualTotal(
-                proportionalValue(
-                        overall.getActualTotal(),
-                        ratio
-                )
-        );
-
-        sprint.setActualProjectManagement(
-                proportionalValue(
-                        overall.getActualProjectManagement(),
-                        ratio
-                )
-        );
-
-        sprint.setActualSupportGroup(
-                proportionalValue(
-                        overall.getActualSupportGroup(),
-                        ratio
-                )
-        );
-
-        sprint.setActualOthers(
-                proportionalValue(
-                        overall.getActualOthers(),
-                        ratio
-                )
-        );
-
-        sprint.setPlannedTotal(
-                proportionalValue(
-                        overall.getPlannedTotal(),
-                        ratio
-                )
-        );
-
-        sprint.setPlannedProjectManagement(
-                proportionalValue(
-                        overall.getPlannedProjectManagement(),
-                        ratio
-                )
-        );
-
-        sprint.setPlannedSupportGroup(
-                proportionalValue(
-                        overall.getPlannedSupportGroup(),
-                        ratio
-                )
-        );
-
-        sprint.setPlannedOthers(
-                proportionalValue(
-                        overall.getPlannedOthers(),
-                        ratio
-                )
-        );
-
-        return sprint;
-    }
-    private Integer proportionalDuration(
-            Integer totalDuration,
-            double ratio) {
-
-        if (totalDuration == null) {
-            return 0;
-        }
-
-        return (int) Math.round(
-                totalDuration * ratio
-        );
-    }
-    
-    private SummaryMetricsResponse calculateSprintSummary(
-            SummaryMetricsResponse overall,
-            Double ucp,
-            double ratio) {
-
-        SummaryMetricsResponse sprint =
-                new SummaryMetricsResponse();
-
-        // =========================
-        // BASIC INFORMATION
-        // =========================
-
-        sprint.setProjectName(
-                overall.getProjectName()
-        );
-
-        sprint.setReleaseNo(
-                overall.getReleaseNo()
-        );
-
-        // =========================
-        // SIZE
-        // =========================
-
-        sprint.setOriginalSize(
-                proportionalValue(
-                        overall.getOriginalSize(),
-                        ratio
-                )
-        );
-
-        sprint.setActualSize(
-                proportionalValue(
-                        overall.getActualSize(),
-                        ratio
-                )
-        );
-
-        sprint.setSizeVariance(
-                calculateSizeVariance(
-                        sprint.getOriginalSize(),
-                        sprint.getActualSize()
-                )
-        );
-
-        // =========================
-        // EFFORT
-        // =========================
-
-        sprint.setTotalPlannedEffortWithoutPm(
-                proportionalValue(
-                        overall.getTotalPlannedEffortWithoutPm(),
-                        ratio
-                )
-        );
-
-        sprint.setTotalPlannedEffort(
-                proportionalValue(
-                        overall.getTotalPlannedEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setTotalActualEffortWithoutPm(
-                proportionalValue(
-                        overall.getTotalActualEffortWithoutPm(),
-                        ratio
-                )
-        );
-
-        sprint.setTotalActualEffort(
-                proportionalValue(
-                        overall.getTotalActualEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setEffortVariance(
-                calculateEffortVariance(
-                        sprint.getTotalPlannedEffort(),
-                        sprint.getTotalActualEffort()
-                )
-        );
-
-        // =========================
-        // DURATION
-        // =========================
-
-        sprint.setPlannedDuration(
-                proportionalDuration(
-                        overall.getPlannedDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setActualDuration(
-                proportionalDuration(
-                        overall.getActualDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setScheduleVariance(
-                calculateScheduleVariance(
-                        sprint.getPlannedDuration(),
-                        sprint.getActualDuration()
-                )
-        );
-
-        // =========================
-        // PRODUCTIVITY
-        // =========================
-
-        sprint.setActualOverallProductivity(
-                calculateProductivity(
-                        sprint.getActualSize(),
-                        sprint.getTotalActualEffort()
-                )
-        );
-
-        // =========================
-        // EFFECTIVENESS
-        // =========================
-
-        sprint.setReviewEffectiveness(
-                overall.getReviewEffectiveness()
-        );
-
-        sprint.setTestingEffectiveness(
-                overall.getTestingEffectiveness()
-        );
-
-        return sprint;
-    }
-    
-    private QualityMetricsResponse calculateSprintQuality(
-            QualityMetricsResponse overall,
-            double ratio) {
-
-        QualityMetricsResponse sprint =
-                new QualityMetricsResponse();
-
-        // =========================
-        // DEFECT DENSITY
-        // =========================
-
-        sprint.setAveragePreDeliveryDefectDensity(
-                overall.getAveragePreDeliveryDefectDensity()
-        );
-
-        // =========================
-        // UAT DEFECTS
-        // =========================
-
-        sprint.setUatDefects(
-                proportionalInteger(
-                        overall.getUatDefects(),
-                        ratio
-                )
-        );
-
-        // =========================
-        // POST DELIVERY DEFECT DENSITY
-        // =========================
-
-        sprint.setPostDeliveryDefectDensity(
-                overall.getPostDeliveryDefectDensity()
-        );
-
-        // =========================
-        // OVERALL DEFECT DENSITY
-        // =========================
-
-        sprint.setOverallDefectDensity(
-                overall.getOverallDefectDensity()
-        );
-
-        // =========================
-        // UAT EFFORT
-        // =========================
-
-        sprint.setPlannedUatEffort(
-                proportionalValue(
-                        overall.getPlannedUatEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setActualUatEffort(
-                proportionalValue(
-                        overall.getActualUatEffort(),
-                        ratio
-                )
-        );
-
-        // =========================
-        // DEFECT RATE
-        // =========================
-
-        sprint.setOverallDefectRate(
-                overall.getOverallDefectRate()
-        );
-
-        sprint.setDefectRemovalEfficiency(
-                overall.getDefectRemovalEfficiency()
-        );
-
-        return sprint;
-    }
-    
-    private List<SprintMetricsResponse> calculateSprintMetrics(
-            ProjectSchedule schedule,
-            Double analysisUcp,
-            SummaryMetricsResponse overallSummary,
-            QualityMetricsResponse overallQuality,
-            AnalysisMetricsResponse overallAnalysis,
-            DesignMetricsResponse overallDesign,
-            CodingMetricsResponse overallCoding,
-            SitMetricsResponse overallSit,
-            OtherActivityMetricsResponse overallOther) {
-
-        List<ProjectScheduleTask> codingTasks =
-                getCodingTasks(schedule);
-
-        List<SprintMetricsResponse> sprints =
-                new ArrayList<>();
-
-        if (codingTasks.isEmpty()) {
-            return sprints;
-        }
-
-        int totalCodingDuration =
-                codingTasks.stream()
-                        .mapToInt(ProjectScheduleTask::getDuration)
-                        .sum();
-
-        for (int i = 0; i < codingTasks.size(); i++) {
-
-            ProjectScheduleTask codingTask =
-                    codingTasks.get(i);
-
-            double ratio =
-                    calculateSprintRatio(
-                            codingTask,
-                            totalCodingDuration
-                    );
-
-            SprintMetricsResponse sprint =
-                    new SprintMetricsResponse();
-
-            sprint.setSprintNumber(i + 1);
-
-            sprint.setTaskName(
-                    codingTask.getTaskName()
-            );
-
-         // =========================
-         // SUMMARY
-         // =========================
-
-         sprint.setSummary(
-                 calculateSprintSummary(
-                         overallSummary,
-                         analysisUcp,
-                         ratio
-                 )
-         );
-
-         // =========================
-         // QUALITY / UAT
-         // =========================
-
-         sprint.setQuality(
-                 calculateSprintQuality(
-                         overallQuality,
-                         ratio
-                 )
-         );
-         
-         
-            sprint.setAnalysis(
-                    calculateSprintAnalysis(
-                            overallAnalysis,
-                            analysisUcp,
-                            ratio
-                    )
-            );
-
-            sprint.setDesign(
-                    calculateSprintDesign(
-                            overallDesign,
-                            analysisUcp,
-                            ratio
-                    )
-            );
-
-            sprint.setCoding(
-                    calculateSprintCoding(
-                            codingTask,
-                            schedule,
-                            analysisUcp
-                    )
-            );
-
-            sprint.setSit(
-                    calculateSprintSit(
-                            overallSit,
-                            ratio
-                    )
-            );
-
-            sprint.setOtherActivity(
-                    calculateSprintOtherActivity(
-                            overallOther,
-                            ratio
-                    )
-            );
-
-            sprints.add(sprint);
-        }
-
-        return sprints;
-    }
-    
-    private AnalysisMetricsResponse calculateSprintAnalysis(
-            AnalysisMetricsResponse overall,
-            Double ucp,
-            double ratio) {
-
-        AnalysisMetricsResponse sprint =
-                new AnalysisMetricsResponse();
-
-        sprint.setPlannedDuration(
-                proportionalDuration(
-                        overall.getPlannedDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setActualDuration(
-                proportionalDuration(
-                        overall.getActualDuration(),
-                        ratio
-                )
-        );
-
-        sprint.setScheduleVariance(
-                calculateScheduleVariance(
-                        sprint.getPlannedDuration(),
-                        sprint.getActualDuration()
-                )
-        );
-
-        sprint.setPlannedEffort(
-                proportionalValue(
-                        overall.getPlannedEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setActualEffort(
-                proportionalValue(
-                        overall.getActualEffort(),
-                        ratio
-                )
-        );
-
-        sprint.setProductivity(
-                calculateProductivity(
-                        proportionalValue(ucp, ratio),
-                        sprint.getActualEffort()
-                )
-        );
-
-        sprint.setEffortVariance(
-                calculateEffortVariance(
-                        sprint.getPlannedEffort(),
-                        sprint.getActualEffort()
-                )
-        );
-
-        sprint.setEffortInAnalysis(
-                proportionalValue(
-                        overall.getEffortInAnalysis(),
-                        ratio
-                )
-        );
-
-        sprint.setReviewDefects(
-                proportionalInteger(
-                        overall.getReviewDefects(),
-                        ratio
-                )
-        );
-
-        sprint.setReviewEffort(
-                proportionalValue(
-                        overall.getReviewEffort(),
-                        ratio
-                )
-        );
-        
-        sprint.setDefectDensity(null);
-        sprint.setDefectDetectionRate(null);
-        sprint.setDefectRate(null);
-
-        return sprint;
-    }
-    private Double calculateCodingPlannedEffort(
-            ProjectSchedule schedule) {
-
-        return schedule.getTasks()
-                .stream()
-                .filter(task ->
-                        task.getTaskBreakdowns()
-                                .stream()
-                                .anyMatch(b ->
-                                        b.getActivityName()
-                                                .equalsIgnoreCase("Coding")))
-                .mapToDouble(task ->
-                        calculateTaskEffort(
-                                task.getDuration(),
-                                schedule))
-                .sum();
-    }
-    
-    private Double calculateBreakdownEffort(
-            ProjectSchedule schedule,
-            String activityName) {
-
-        return getBreakdownDuration(schedule, activityName)
-                * schedule.getWorkingHoursPerDay()
-                * schedule.getTeamSize().doubleValue()
-                * 1.0;
-    }
-    
-    private ProjectScheduleTask getSitTask(
-        ProjectSchedule schedule) {
-
-    return schedule.getTasks()
-            .stream()
-            .filter(task -> {
-                String taskName =
-                        normalizeTaskName(task.getTaskName());
-
-                return taskName.contains("system integration testing")
-                		|| taskName.contains("integration testing")
-                        || taskName.equals("sit");
-                		
-            })
-            .findFirst()
-            .orElseThrow(() ->
-                    new ResourceNotFoundException(
-                            "System Integration Testing task not found"));
+
+      private Integer getBreakdownDuration(
+
+              ProjectSchedule schedule,
+
+              String activityName) {
+
+          return schedule.getTasks()
+
+                  .stream()
+
+                  .flatMap(task -> task.getTaskBreakdowns().stream())
+
+                  .filter(b ->
+
+                          b.getActivityName()
+
+                                  .equalsIgnoreCase(activityName))
+
+                  .map(ProjectScheduleTaskBreakdown::getDuration)
+
+                  .reduce(0, Integer::sum);
+
+      }
+
+      private Integer getCodingTaskDuration(
+
+              ProjectSchedule schedule) {
+
+          return schedule.getTasks()
+
+                  .stream()
+
+                  .filter(task ->
+
+                          task.getTaskBreakdowns()
+
+                                  .stream()
+
+                                  .anyMatch(b ->
+
+                                          b.getActivityName()
+
+                                                  .equalsIgnoreCase("Coding")))
+
+                  .map(ProjectScheduleTask::getDuration)
+
+                  .reduce(0, Integer::sum);
+
+      }
+
+      private List<ProjectScheduleTask> getCodingTasks(
+
+              ProjectSchedule schedule) {
+
+          return schedule.getTasks()
+
+                  .stream()
+
+                  .filter(task ->
+
+                          task.getTaskBreakdowns()
+
+                                  .stream()
+
+                                  .anyMatch(b ->
+
+                                          b.getActivityName()
+
+                                                  .equalsIgnoreCase("Coding")))
+
+                  .toList();
+
+      }
+
+      private double calculateSprintRatio(
+              ProjectScheduleTask codingTask,
+              int totalCodingDuration) {
+
+          if (totalCodingDuration <= 0) {
+              return 0.0;
+          }
+
+          return (double) getTaskBreakdownWorkingDays(codingTask, false)
+                  / totalCodingDuration;
+      }
+
+      private Double proportionalValue(
+
+              Double totalValue,
+
+              double ratio) {
+
+          if (totalValue == null) {
+
+              return null;
+
+          }
+
+          return totalValue * ratio;
+
+      }
+
+      private Integer proportionalInteger(
+
+              Integer totalValue,
+
+              double ratio) {
+
+          if (totalValue == null) {
+
+              return null;
+
+          }
+
+          return (int) Math.round(totalValue * ratio);
+
+      }
+
+      private DesignMetricsResponse calculateSprintDesign(
+
+              DesignMetricsResponse overall,
+
+              Double ucp,
+
+              double ratio) {
+
+          DesignMetricsResponse sprint =
+
+                  new DesignMetricsResponse();
+
+          sprint.setPlannedDuration(
+                  proportionalDuration(
+                          overall.getPlannedDuration(),
+                          ratio
+                  )
+          );
+
+          sprint.setActualDuration(
+                  proportionalDuration(
+                          overall.getActualDuration(),
+                          ratio
+                  )
+          );
+
+          sprint.setScheduleVariance(
+
+                  calculateScheduleVariance(
+
+                          sprint.getPlannedDuration(),
+
+                          sprint.getActualDuration()
+
+                  )
+
+          );
+
+          sprint.setPlannedEffort(
+
+                  proportionalValue(
+
+                          overall.getPlannedEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualEffort(
+
+                  proportionalValue(
+
+                          overall.getActualEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setProductivity(
+
+                  calculateProductivity(
+
+                          proportionalValue(ucp, ratio),
+
+                          sprint.getActualEffort()
+
+                  )
+
+          );
+
+          sprint.setEffortVariance(
+
+                  calculateEffortVariance(
+
+                          sprint.getPlannedEffort(),
+
+                          sprint.getActualEffort()
+
+                  )
+
+          );
+
+          sprint.setEffortInAnalysis(
+
+                  proportionalValue(
+
+                          overall.getEffortInAnalysis(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setReviewDefects(
+
+                  proportionalInteger(
+
+                          overall.getReviewDefects(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setReviewEffort(
+
+                  proportionalValue(
+
+                          overall.getReviewEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setDefectDensity(null);
+
+          sprint.setDefectDetectionRate(null);
+
+          sprint.setDefectRate(null);
+
+          return sprint;
+
+      }
+
+      private CodingMetricsResponse calculateSprintCoding(
+
+              ProjectScheduleTask codingTask,
+
+              ProjectSchedule schedule,
+
+              Double ucp) {
+
+          CodingMetricsResponse sprint =
+
+                  new CodingMetricsResponse();
+
+          int duration =
+                  getTaskBreakdownWorkingDays(codingTask, false);
+
+          sprint.setPlannedDuration(duration);
+
+          Integer actualDuration =
+                  getTaskBreakdownWorkingDays(codingTask, true);
+
+          sprint.setActualDuration(actualDuration);
+
+          sprint.setScheduleVariance(
+
+                  calculateScheduleVariance(
+
+                          duration,
+
+                          actualDuration
+
+                  )
+
+          );
+
+          Double plannedEffort =
+
+                  calculateTaskEffort(
+
+                          duration,
+
+                          schedule
+
+                  );
+
+          sprint.setPlannedEffort(plannedEffort);
+
+          sprint.setActualEffort(
+
+                  calculateTaskEffort(
+
+                          actualDuration,
+
+                          schedule
+
+                  )
+
+          );
+
+          sprint.setCodingEffort(
+
+                  calculateTaskBreakdownEffort(
+
+                          codingTask,
+
+                          "Coding",
+
+                          schedule
+
+                  )
+
+          );
+
+          sprint.setCodeReviewEffort(
+
+                  calculateTaskBreakdownEffort(
+
+                          codingTask,
+
+                          "Code Review",
+
+                          schedule
+
+                  )
+
+          );
+
+          sprint.setUnitTestingEffort(
+
+                  calculateTaskBreakdownEffort(
+
+                          codingTask,
+
+                          "Unit Testing",
+
+                          schedule
+
+                  )
+
+          );
+
+          sprint.setProductivity(
+
+                  calculateProductivity(
+
+                          ucp,
+
+                          sprint.getCodingEffort()
+
+                  )
+
+          );
+
+          sprint.setEffortVariance(
+
+                  calculateEffortVariance(
+
+                          sprint.getPlannedEffort(),
+
+                          sprint.getActualEffort()
+
+                  )
+
+          );
+
+          return sprint;
+
+      }
+
+      private Double calculateTaskBreakdownEffort(
+
+              ProjectScheduleTask task,
+
+              String activityName,
+
+              ProjectSchedule schedule) {
+
+          Integer duration =
+
+                  task.getTaskBreakdowns()
+
+                          .stream()
+
+                          .filter(b ->
+
+                                  b.getActivityName()
+
+                                          .equalsIgnoreCase(activityName))
+
+                          .map(ProjectScheduleTaskBreakdown::getDuration)
+
+                          .reduce(0, Integer::sum);
+
+          return duration == null || schedule.getWorkingHoursPerDay() == null
+                  ? 0.0
+                  : duration.doubleValue() * schedule.getWorkingHoursPerDay();
+
+      }
+
+      private SitMetricsResponse calculateSprintSit(
+
+              SitMetricsResponse overall,
+
+              double ratio) {
+
+          SitMetricsResponse sprint =
+
+                  new SitMetricsResponse();
+
+          sprint.setPlannedDuration(
+                  proportionalDuration(
+                          overall.getPlannedDuration(),
+                          ratio
+                  )
+          );
+
+          sprint.setActualDuration(
+                  proportionalDuration(
+                          overall.getActualDuration(),
+                          ratio
+                  )
+          );
+
+          sprint.setScheduleVariance(
+
+                  calculateScheduleVariance(
+
+                          sprint.getPlannedDuration(),
+
+                          sprint.getActualDuration()
+
+                  )
+
+          );
+
+          sprint.setPlannedEffort(
+
+                  proportionalValue(
+
+                          overall.getPlannedEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualEffort(
+
+                  proportionalValue(
+
+                          overall.getActualEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setEffortVariance(
+
+                  calculateEffortVariance(
+
+                          sprint.getPlannedEffort(),
+
+                          sprint.getActualEffort()
+
+                  )
+
+          );
+
+          sprint.setTotalTestConditions(
+
+                  proportionalInteger(
+
+                          overall.getTotalTestConditions(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setTestCaseWritingEffort(
+
+                  proportionalValue(
+
+                          overall.getTestCaseWritingEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setTestCaseReviewDefects(
+
+                  proportionalInteger(
+
+                          overall.getTestCaseReviewDefects(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setTestCaseReviewEffort(
+
+                  proportionalValue(
+
+                          overall.getTestCaseReviewEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setTestExecutionEffort(
+
+                  proportionalValue(
+
+                          overall.getTestExecutionEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setTestCaseReviewDetectionRate(
+
+                  overall.getTestCaseReviewDetectionRate()
+
+          );
+
+          sprint.setSitDefects(
+
+                  proportionalInteger(
+
+                          overall.getSitDefects(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setSitEffort(
+
+                  proportionalValue(
+
+                          overall.getSitEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setSitDetectionRate(
+
+                  overall.getSitDetectionRate()
+
+          );
+
+          return sprint;
+
+      }
+
+      private OtherActivityMetricsResponse calculateSprintOtherActivity(
+
+              OtherActivityMetricsResponse overall,
+
+              double ratio) {
+
+          OtherActivityMetricsResponse sprint =
+
+                  new OtherActivityMetricsResponse();
+
+          sprint.setActualTotal(
+
+                  proportionalValue(
+
+                          overall.getActualTotal(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualProjectManagement(
+
+                  proportionalValue(
+
+                          overall.getActualProjectManagement(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualSupportGroup(
+
+                  proportionalValue(
+
+                          overall.getActualSupportGroup(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualOthers(
+
+                  proportionalValue(
+
+                          overall.getActualOthers(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setPlannedTotal(
+
+                  proportionalValue(
+
+                          overall.getPlannedTotal(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setPlannedProjectManagement(
+
+                  proportionalValue(
+
+                          overall.getPlannedProjectManagement(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setPlannedSupportGroup(
+
+                  proportionalValue(
+
+                          overall.getPlannedSupportGroup(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setPlannedOthers(
+
+                  proportionalValue(
+
+                          overall.getPlannedOthers(),
+
+                          ratio
+
+                  )
+
+          );
+
+          return sprint;
+
+      }
+
+      private Integer proportionalDuration(
+
+              Integer totalDuration,
+
+              double ratio) {
+
+          if (totalDuration == null) {
+
+              return 0;
+
+          }
+
+          return (int) Math.round(
+
+                  totalDuration * ratio
+
+          );
+
+      }
+
+      private SummaryMetricsResponse calculateSprintSummary(
+
+              SummaryMetricsResponse overall,
+
+              Double originalSprintUcp,
+
+              Double actualSprintUcp,
+
+              ProjectScheduleTask codingTask,
+
+              ProjectSchedule schedule) {
+
+          SummaryMetricsResponse sprint =
+
+                  new SummaryMetricsResponse();
+
+          // =========================
+
+          // BASIC INFORMATION
+
+          // =========================
+
+          sprint.setProjectName(
+
+                  overall.getProjectName()
+
+          );
+
+          sprint.setReleaseNo(
+
+                  overall.getReleaseNo()
+
+          );
+
+          // =========================
+
+          // SIZE
+
+          // =========================
+
+          sprint.setOriginalSize(
+
+                  originalSprintUcp
+
+          );
+
+          sprint.setActualSize(actualSprintUcp);
+
+          sprint.setSizeVariance(
+
+                  calculateSizeVariance(
+
+                          sprint.getOriginalSize(),
+
+                          sprint.getActualSize()
+
+                  )
+
+          );
+
+          // =========================
+
+          // EFFORT
+
+          // =========================
+
+          int plannedSprintDuration =
+                  getTaskBreakdownWorkingDays(codingTask, false);
+          int actualSprintDuration =
+                  getTaskBreakdownWorkingDays(codingTask, true);
+
+          double plannedSprintEffort =
+                  calculateTaskEffort(plannedSprintDuration, schedule);
+          double actualSprintEffort =
+                  calculateTaskEffort(actualSprintDuration, schedule);
+
+          sprint.setTotalPlannedEffortWithoutPm(plannedSprintEffort);
+          sprint.setTotalPlannedEffort(plannedSprintEffort);
+          sprint.setTotalActualEffortWithoutPm(actualSprintEffort);
+          sprint.setTotalActualEffort(actualSprintEffort);
+
+          sprint.setEffortVariance(
+
+                  calculateEffortVariance(
+
+                          sprint.getTotalPlannedEffort(),
+
+                          sprint.getTotalActualEffort()
+
+                  )
+
+          );
+
+          // =========================
+
+          // DURATION
+
+          // =========================
+
+          sprint.setPlannedDuration(plannedSprintDuration);
+          sprint.setActualDuration(actualSprintDuration);
+
+          sprint.setScheduleVariance(
+
+                  calculateScheduleVariance(
+
+                          sprint.getPlannedDuration(),
+
+                          sprint.getActualDuration()
+
+                  )
+
+          );
+
+          // =========================
+
+          // PRODUCTIVITY
+
+          // =========================
+
+          sprint.setActualOverallProductivity(
+
+                  calculateProductivity(
+
+                          sprint.getActualSize(),
+
+                          sprint.getTotalActualEffort()
+
+                  )
+
+          );
+
+          // =========================
+
+          // EFFECTIVENESS
+
+          // =========================
+
+          sprint.setReviewEffectiveness(
+
+                  overall.getReviewEffectiveness()
+
+          );
+
+          sprint.setTestingEffectiveness(
+
+                  overall.getTestingEffectiveness()
+
+          );
+
+          return sprint;
+
+      }
+
+      private QualityMetricsResponse calculateSprintQuality(
+
+              QualityMetricsResponse overall,
+
+              double ratio) {
+
+          QualityMetricsResponse sprint =
+
+                  new QualityMetricsResponse();
+
+          // =========================
+
+          // DEFECT DENSITY
+
+          // =========================
+
+          sprint.setAveragePreDeliveryDefectDensity(
+
+                  overall.getAveragePreDeliveryDefectDensity()
+
+          );
+
+          // =========================
+
+          // UAT DEFECTS
+
+          // =========================
+
+          sprint.setUatDefects(
+
+                  proportionalInteger(
+
+                          overall.getUatDefects(),
+
+                          ratio
+
+                  )
+
+          );
+
+          // =========================
+
+          // POST DELIVERY DEFECT DENSITY
+
+          // =========================
+
+          sprint.setPostDeliveryDefectDensity(
+
+                  overall.getPostDeliveryDefectDensity()
+
+          );
+
+          // =========================
+
+          // OVERALL DEFECT DENSITY
+
+          // =========================
+
+          sprint.setOverallDefectDensity(
+
+                  overall.getOverallDefectDensity()
+
+          );
+
+          // =========================
+
+          // UAT EFFORT
+
+          // =========================
+
+          sprint.setPlannedUatEffort(
+
+                  proportionalValue(
+
+                          overall.getPlannedUatEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualUatEffort(
+
+                  proportionalValue(
+
+                          overall.getActualUatEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          // =========================
+
+          // DEFECT RATE
+
+          // =========================
+
+          sprint.setOverallDefectRate(
+
+                  overall.getOverallDefectRate()
+
+          );
+
+          sprint.setDefectRemovalEfficiency(
+
+                  overall.getDefectRemovalEfficiency()
+
+          );
+
+          return sprint;
+
+      }
+
+      private List<SprintMetricsResponse> calculateSprintMetrics(
+
+              ProjectSchedule schedule,
+
+              Double analysisUcp,
+
+              List<EstimationUseCase> estimationUseCases,
+
+              SummaryMetricsResponse overallSummary,
+
+              QualityMetricsResponse overallQuality,
+
+              AnalysisMetricsResponse overallAnalysis,
+
+              DesignMetricsResponse overallDesign,
+
+              CodingMetricsResponse overallCoding,
+
+              SitMetricsResponse overallSit,
+
+              OtherActivityMetricsResponse overallOther) {
+
+          List<ProjectScheduleTask> codingTasks =
+
+                  getCodingTasks(schedule);
+
+          List<SprintMetricsResponse> sprints =
+
+                  new ArrayList<>();
+
+          if (codingTasks.isEmpty()) {
+
+              return sprints;
+
+          }
+
+          int totalCodingDuration = codingTasks.stream()
+                  .mapToInt(task -> getTaskBreakdownWorkingDays(task, false))
+                  .sum();
+
+          Set<String> assignedUseCaseNames = new HashSet<>();
+
+          for (int i = 0; i < codingTasks.size(); i++) {
+
+              ProjectScheduleTask codingTask =
+
+                      codingTasks.get(i);
+
+              double ratio =
+
+                      calculateSprintRatio(
+
+                              codingTask,
+
+                              totalCodingDuration
+
+                      );
+
+              Double originalSprintUcp = calculateTaskUseCaseUcp(
+
+                      codingTask,
+
+                      estimationUseCases,
+
+                      assignedUseCaseNames
+
+              );
+
+              Double actualSprintUcp = isCodingTaskCompleted(codingTask)
+
+                      ? originalSprintUcp
+
+                      : 0.0;
+
+              SprintMetricsResponse sprint =
+
+                      new SprintMetricsResponse();
+
+              sprint.setSprintNumber(i + 1);
+
+              sprint.setTaskName(
+
+                      codingTask.getTaskName()
+
+              );
+
+           // =========================
+
+           // SUMMARY
+
+           // =========================
+
+              sprint.setSummary(
+
+                      calculateSprintSummary(
+
+                              overallSummary,
+
+                              originalSprintUcp,
+
+                              actualSprintUcp,
+
+                              codingTask,
+
+                              schedule
+
+                      )
+
+              );
+
+           // =========================
+
+           // QUALITY / UAT
+
+           // =========================
+
+           sprint.setQuality(
+
+                   calculateSprintQuality(
+
+                           overallQuality,
+
+                           ratio
+
+                   )
+
+           );
+
+              sprint.setAnalysis(
+
+                      calculateSprintAnalysis(
+
+                              overallAnalysis,
+
+                              analysisUcp,
+
+                              ratio
+
+                      )
+
+              );
+
+              sprint.setDesign(
+
+                      calculateSprintDesign(
+
+                              overallDesign,
+
+                              analysisUcp,
+
+                              ratio
+
+                      )
+
+              );
+
+              sprint.setCoding(
+
+                      calculateSprintCoding(
+
+                              codingTask,
+
+                              schedule,
+
+                              analysisUcp
+
+                      )
+
+              );
+
+              sprint.setSit(
+
+                      calculateSprintSit(
+
+                              overallSit,
+
+                              ratio
+
+                      )
+
+              );
+
+              sprint.setOtherActivity(
+
+                      calculateSprintOtherActivity(
+
+                              overallOther,
+
+                              ratio
+
+                      )
+
+              );
+
+              sprints.add(sprint);
+
+          }
+
+          return sprints;
+
+      }
+
+      private AnalysisMetricsResponse calculateSprintAnalysis(
+
+              AnalysisMetricsResponse overall,
+
+              Double ucp,
+
+              double ratio) {
+
+          AnalysisMetricsResponse sprint =
+
+                  new AnalysisMetricsResponse();
+
+          sprint.setPlannedDuration(
+                  proportionalDuration(
+                          overall.getPlannedDuration(),
+                          ratio
+                  )
+          );
+
+          sprint.setActualDuration(
+                  proportionalDuration(
+                          overall.getActualDuration(),
+                          ratio
+                  )
+          );
+
+          sprint.setScheduleVariance(
+
+                  calculateScheduleVariance(
+
+                          sprint.getPlannedDuration(),
+
+                          sprint.getActualDuration()
+
+                  )
+
+          );
+
+          sprint.setPlannedEffort(
+
+                  proportionalValue(
+
+                          overall.getPlannedEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setActualEffort(
+
+                  proportionalValue(
+
+                          overall.getActualEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setProductivity(
+
+                  calculateProductivity(
+
+                          proportionalValue(ucp, ratio),
+
+                          sprint.getActualEffort()
+
+                  )
+
+          );
+
+          sprint.setEffortVariance(
+
+                  calculateEffortVariance(
+
+                          sprint.getPlannedEffort(),
+
+                          sprint.getActualEffort()
+
+                  )
+
+          );
+
+          sprint.setEffortInAnalysis(
+
+                  proportionalValue(
+
+                          overall.getEffortInAnalysis(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setReviewDefects(
+
+                  proportionalInteger(
+
+                          overall.getReviewDefects(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setReviewEffort(
+
+                  proportionalValue(
+
+                          overall.getReviewEffort(),
+
+                          ratio
+
+                  )
+
+          );
+
+          sprint.setDefectDensity(null);
+
+          sprint.setDefectDetectionRate(null);
+
+          sprint.setDefectRate(null);
+
+          return sprint;
+
+      }
+
+      private Double calculateCodingPlannedEffort(
+
+              ProjectSchedule schedule) {
+
+          return schedule.getTasks()
+
+                  .stream()
+
+                  .filter(task ->
+
+                          task.getTaskBreakdowns()
+
+                                  .stream()
+
+                                  .anyMatch(b ->
+
+                                          b.getActivityName()
+
+                                                  .equalsIgnoreCase("Coding")))
+
+                  .mapToDouble(task ->
+
+                          calculateTaskEffort(
+
+                                  task.getDuration(),
+
+                                  schedule))
+
+                  .sum();
+
+      }
+
+      private Double calculateBreakdownEffort(
+
+              ProjectSchedule schedule,
+
+              String activityName) {
+
+          Integer duration = getBreakdownDuration(schedule, activityName);
+          Double workingHoursPerDay = 8.0;
+
+          if (duration == null || workingHoursPerDay == null) {
+              return 0.0;
+          }
+
+          return duration.doubleValue() * workingHoursPerDay;
+
+      }
+
+      private ProjectScheduleTask getSitTask(
+
+          ProjectSchedule schedule) {
+
+      return schedule.getTasks()
+
+              .stream()
+
+              .filter(task -> {
+
+                  String taskName =
+
+                          normalizeTaskName(task.getTaskName());
+
+                  return taskName.contains("system integration testing")
+
+                  		|| taskName.contains("integration testing")
+
+                          || taskName.equals("sit");
+
+              })
+
+              .findFirst()
+
+              .orElseThrow(() ->
+
+                      new ResourceNotFoundException(
+
+                              "System Integration Testing task not found"));
+
 }
-    
-    private Double calculateSitEffort(
-            ProjectSchedule schedule) {
 
-        return calculateBreakdownEffort(schedule, "Testing")
-                + calculateBreakdownEffort(schedule, "Debugging");
-    }
-    
-    private ProjectScheduleTask getUatTask(
-            ProjectSchedule schedule) {
+      private Double calculateSitEffort(
 
-        return schedule.getTasks()
-                .stream()
-                .filter(task -> {
+              ProjectSchedule schedule) {
 
-                    String taskName =
-                            task.getTaskName() == null
-                                    ? ""
-                                    : task.getTaskName()
-                                            .trim()
-                                            .toLowerCase();
+          return calculateBreakdownEffort(schedule, "Testing")
 
-                    return taskName.contains("user acceptance testing")
-                            || taskName.equals("uat")
-                            || taskName.contains("user acceptance test")
-                            || taskName.contains("accepance testing");
-                })
-                .findFirst()
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User Acceptance Testing task not found"));
-    }
-    
-    private Integer getActualTaskDuration(
-            ProjectScheduleTask task) {
+                  + calculateBreakdownEffort(schedule, "Debugging");
 
-        if (task.getActualStartDate() == null
-                || task.getActualEndDate() == null) {
+      }
 
-            return task.getDuration();
-        }
+      private ProjectScheduleTask getUatTask(
 
-        return (int) (
-                java.time.temporal.ChronoUnit.DAYS.between(
-                        task.getActualStartDate(),
-                        task.getActualEndDate()
-                ) + 1
-        );
-    }
-    private boolean isPrimaryActivity(String taskName) {
+              ProjectSchedule schedule) {
 
-    String normalizedName = normalizeTaskName(taskName);
+          return schedule.getTasks()
 
-    return normalizedName.contains("requirement analysis")
-            || normalizedName.contains("requirement gathering")
-            || normalizedName.contains("analysis")
-            || normalizedName.contains("design")
-            || normalizedName.contains("coding")
-            || normalizedName.contains("development")
-            || normalizedName.contains("system integration testing")
-            || normalizedName.contains("itegrtion testing")
-            || normalizedName.equals("sit")
-            || normalizedName.contains("user acceptance testing")
-            || normalizedName.contains("acceptance testing")
-            || normalizedName.equals("uat");
+                  .stream()
+
+                  .filter(task -> {
+
+                      String taskName =
+
+                              task.getTaskName() == null
+
+                                      ? ""
+
+                                      : task.getTaskName()
+
+                                              .trim()
+
+                                              .toLowerCase();
+
+                      return taskName.contains("user acceptance testing")
+
+                              || taskName.equals("uat")
+
+                              || taskName.contains("user acceptance test")
+
+                              || taskName.contains("accepance testing");
+
+                  })
+
+                  .findFirst()
+
+                  .orElseThrow(() ->
+
+                          new ResourceNotFoundException(
+
+                                  "User Acceptance Testing task not found"));
+
+      }
+
+      private Integer getActualTaskDuration(
+
+              ProjectScheduleTask task) {
+
+          if (task.getActualStartDate() == null
+
+                  || task.getActualEndDate() == null) {
+
+              return task.getDuration();
+
+          }
+
+          return (int) (
+
+                  java.time.temporal.ChronoUnit.DAYS.between(
+
+                          task.getActualStartDate(),
+
+                          task.getActualEndDate()
+
+                  ) + 1
+
+          );
+
+      }
+
+      private boolean isPrimaryActivity(String taskName) {
+
+      String normalizedName = normalizeTaskName(taskName);
+
+      return normalizedName.contains("requirement analysis")
+
+              || normalizedName.contains("requirement gathering")
+
+              || normalizedName.contains("analysis")
+
+              || normalizedName.contains("design")
+
+              || normalizedName.contains("coding")
+
+              || normalizedName.contains("development")
+
+              || normalizedName.contains("system integration testing")
+
+              || normalizedName.contains("itegrtion testing")
+
+              || normalizedName.equals("sit")
+
+              || normalizedName.contains("user acceptance testing")
+
+              || normalizedName.contains("acceptance testing")
+
+              || normalizedName.equals("uat");
+
 }
-    
-    private OtherActivityMetricsResponse calculateOtherActivity(
-            ProjectSchedule schedule) {
 
-        double plannedProjectManagement = 0.0;
-        double plannedSupportGroup = 0.0;
-        double plannedOthers = 0.0;
+      private OtherActivityMetricsResponse calculateOtherActivity(
 
-        double actualProjectManagement = 0.0;
-        double actualSupportGroup = 0.0;
-        double actualOthers = 0.0;
+              ProjectSchedule schedule) {
 
-        for (ProjectScheduleTask task : schedule.getTasks()) {
+          double plannedProjectManagement = 0.0;
 
-            String taskName =
-                    task.getTaskName() == null
-                            ? ""
-                            : task.getTaskName().trim().toLowerCase();
+          double plannedSupportGroup = 0.0;
 
-            /*
-             * These are already represented by their own
-             * metrics and must NOT be counted as Other Activity.
-             */
-            if (isPrimaryActivity(taskName)) {
-                continue;
-            }
+          double plannedOthers = 0.0;
 
-            double plannedEffort =
-                    calculateTaskEffort(
-                            task.getDuration(),
-                            schedule
-                    );
+          double actualProjectManagement = 0.0;
 
-            double actualEffort =
-                    calculateTaskEffort(
-                            getActualTaskDuration(task),
-                            schedule
-                    );
+          double actualSupportGroup = 0.0;
 
-            if (taskName.contains("project management")
-                    || taskName.equals("pm")) {
+          double actualOthers = 0.0;
 
-                plannedProjectManagement += plannedEffort;
-                actualProjectManagement += actualEffort;
+          for (ProjectScheduleTask task : schedule.getTasks()) {
 
-            } else if (taskName.contains("support group")
-                    || taskName.contains("support")) {
+              String taskName =
 
-                plannedSupportGroup += plannedEffort;
-                actualSupportGroup += actualEffort;
+                      task.getTaskName() == null
 
-            } else {
+                              ? ""
 
-                plannedOthers += plannedEffort;
-                actualOthers += actualEffort;
-            }
-        }
+                              : task.getTaskName().trim().toLowerCase();
 
-        OtherActivityMetricsResponse response =
-                new OtherActivityMetricsResponse();
+              /*
 
-        response.setPlannedProjectManagement(
-                plannedProjectManagement
-        );
+               * These are already represented by their own
 
-        response.setPlannedSupportGroup(
-                plannedSupportGroup
-        );
+               * metrics and must NOT be counted as Other Activity.
 
-        response.setPlannedOthers(
-                plannedOthers
-        );
+               */
 
-        response.setPlannedTotal(
-                plannedProjectManagement
-                        + plannedSupportGroup
-                        + plannedOthers
-        );
+              if (isPrimaryActivity(taskName)) {
 
-        response.setActualProjectManagement(
-                actualProjectManagement
-        );
+                  continue;
 
-        response.setActualSupportGroup(
-                actualSupportGroup
-        );
+              }
 
-        response.setActualOthers(
-                actualOthers
-        );
+              double plannedEffort =
 
-        response.setActualTotal(
-                actualProjectManagement
-                        + actualSupportGroup
-                        + actualOthers
-        );
+                      calculateTaskEffort(
 
-        return response;
-    }
-    
-    private void populateTestCaseMetrics(
-            Long opportunityId,
-            SitMetricsResponse sitResponse) {
+                              task.getDuration(),
 
-        List<TestCase> testCases =
-                testCaseRepository.findByOpportunityId(opportunityId);
+                              schedule
 
-        int totalTestConditions = 0;
+                      );
 
-        Set<String> defectIds = new HashSet<>();
+              double actualEffort =
 
-        for (TestCase testCase : testCases) {
+                      calculateTaskEffort(
 
-            if (testCase.getTestCaseScenario() == null) {
-                continue;
-            }
+                              getActualTaskDuration(task),
 
-            for (TestCaseScenario scenario :
-                    testCase.getTestCaseScenario()) {
+                              schedule
 
-                if (scenario.getTestCondition() != null
-                        && !scenario.getTestCondition().isBlank()) {
+                      );
 
-                    totalTestConditions++;
-                }
-            }
+              if (taskName.contains("project management")
 
-            if (testCase.getSteps() == null) {
-                continue;
-            }
+                      || taskName.equals("pm")) {
 
-            for (TestCaseStep step : testCase.getSteps()) {
+                  plannedProjectManagement += plannedEffort;
 
-                if (step.getDefectId() != null
-                        && !step.getDefectId().isBlank()) {
+                  actualProjectManagement += actualEffort;
 
-                    defectIds.add(step.getDefectId().trim());
-                }
-            }
-        }
+              } else if (taskName.contains("support group")
 
-        sitResponse.setTotalTestConditions(totalTestConditions);
+                      || taskName.contains("support")) {
 
-        sitResponse.setSitDefects(defectIds.size());
-    }
-    /**
-     * Returns the number of findings from the latest SRS or SDD review.
-     *
-     * Returns null when the review has not generated findings yet.
-     */
-    private Integer getReviewDefectCount(
-            Long opportunityId,
-            DocumentReviewType documentType) {
+                  plannedSupportGroup += plannedEffort;
 
-        DocumentReview review = documentReviewRepository
-                .findByOpportunityIdAndDocumentType(
-                        opportunityId,
-                        documentType
-                )
-                .orElse(null);
+                  actualSupportGroup += actualEffort;
 
-        // Review has not been created yet.
-        if (review == null) {
-            return null;
-        }
+              } else {
 
-        // Review findings have not been generated yet.
-        if (review.getFindingsData() == null
-                || review.getFindingsData().isBlank()) {
-            return null;
-        }
+                  plannedOthers += plannedEffort;
 
-        try {
-            List<ReviewFindingDto> findings =
-                    objectMapper.readValue(
-                            review.getFindingsData(),
-                            new TypeReference<List<ReviewFindingDto>>() {}
-                    );
+                  actualOthers += actualEffort;
 
-            return findings == null ? 0 : findings.size();
+              }
 
-        } catch (Exception e) {
-            throw new IllegalStateException(
-                    "Unable to read " + documentType
-                            + " review findings for opportunity "
-                            + opportunityId,
-                    e
-            );
-        }
-    }
-    
-    
+          }
+
+          OtherActivityMetricsResponse response =
+
+                  new OtherActivityMetricsResponse();
+
+          response.setPlannedProjectManagement(
+
+                  plannedProjectManagement
+
+          );
+
+          response.setPlannedSupportGroup(
+
+                  plannedSupportGroup
+
+          );
+
+          response.setPlannedOthers(
+
+                  plannedOthers
+
+          );
+
+          response.setPlannedTotal(
+
+                  plannedProjectManagement
+
+                          + plannedSupportGroup
+
+                          + plannedOthers
+
+          );
+
+          response.setActualProjectManagement(
+
+                  actualProjectManagement
+
+          );
+
+          response.setActualSupportGroup(
+
+                  actualSupportGroup
+
+          );
+
+          response.setActualOthers(
+
+                  actualOthers
+
+          );
+
+          response.setActualTotal(
+
+                  actualProjectManagement
+
+                          + actualSupportGroup
+
+                          + actualOthers
+
+          );
+
+          return response;
+
+      }
+
+      private void populateTestCaseMetrics(
+
+              Long opportunityId,
+
+              SitMetricsResponse sitResponse) {
+
+          List<TestCase> testCases =
+
+                  testCaseRepository.findByOpportunityId(opportunityId);
+
+          int totalTestConditions = 0;
+
+          Set<String> defectIds = new HashSet<>();
+
+          for (TestCase testCase : testCases) {
+
+              if (testCase.getTestCaseScenario() == null) {
+
+                  continue;
+
+              }
+
+              for (TestCaseScenario scenario :
+
+                      testCase.getTestCaseScenario()) {
+
+                  if (scenario.getTestCondition() != null
+
+                          && !scenario.getTestCondition().isBlank()) {
+
+                      totalTestConditions++;
+
+                  }
+
+              }
+
+              if (testCase.getSteps() == null) {
+
+                  continue;
+
+              }
+
+              for (TestCaseStep step : testCase.getSteps()) {
+
+                  if (step.getDefectId() != null
+
+                          && !step.getDefectId().isBlank()) {
+
+                      defectIds.add(step.getDefectId().trim());
+
+                  }
+
+              }
+
+          }
+
+          sitResponse.setTotalTestConditions(totalTestConditions);
+
+          sitResponse.setSitDefects(defectIds.size());
+
+      }
+
+      /**
+
+       * Returns the number of findings from the latest SRS or SDD review.
+
+       *
+
+       * Returns null when the review has not generated findings yet.
+
+       */
+
+      private Integer getReviewDefectCount(
+
+              Long opportunityId,
+
+              DocumentReviewType documentType) {
+
+          DocumentReview review = documentReviewRepository
+
+                  .findByOpportunityIdAndDocumentType(
+
+                          opportunityId,
+
+                          documentType
+
+                  )
+
+                  .orElse(null);
+
+          // Review has not been created yet.
+
+          if (review == null) {
+
+              return null;
+
+          }
+
+          // Review findings have not been generated yet.
+
+          if (review.getFindingsData() == null
+
+                  || review.getFindingsData().isBlank()) {
+
+              return null;
+
+          }
+
+          try {
+
+              List<ReviewFindingDto> findings =
+
+                      objectMapper.readValue(
+
+                              review.getFindingsData(),
+
+                              new TypeReference<List<ReviewFindingDto>>() {}
+
+                      );
+
+              return findings == null ? 0 : findings.size();
+
+          } catch (Exception e) {
+
+              throw new IllegalStateException(
+
+                      "Unable to read " + documentType
+
+                              + " review findings for opportunity "
+
+                              + opportunityId,
+
+                      e
+
+              );
+
+          }
+
+      }
+
+private String normalizeUseCaseName(String name) {
+
+      return name == null
+
+              ? ""
+
+              : name.trim()
+
+                      .toLowerCase()
+
+                      .replaceAll("[^a-z0-9]", "");
+
+}
+
+private Double calculateTotalUseCaseUcp(List<EstimationUseCase> useCases) {
+
+      if (useCases == null || useCases.isEmpty()) {
+
+          return 0.0;
+
+      }
+
+      return useCases.stream()
+
+              .mapToDouble(useCase ->
+
+                      useCase.getUcp() == null ? 0.0 : useCase.getUcp()
+
+              )
+
+              .sum();
+
+}
+
+private Double calculateTaskUseCaseUcp(
+
+          ProjectScheduleTask task,
+
+          List<EstimationUseCase> useCases,
+
+          Set<String> alreadyAssignedUseCaseNames) {
+
+      if (task == null || task.getTaskName() == null
+
+              || useCases == null || useCases.isEmpty()) {
+
+          return 0.0;
+
+      }
+
+      Set<String> taskUseCaseNames = new HashSet<>();
+
+      for (String name : task.getTaskName().split(",")) {
+
+          String normalized = normalizeUseCaseName(name);
+
+          if (!normalized.isBlank()) {
+
+              taskUseCaseNames.add(normalized);
+
+          }
+
+      }
+
+      return useCases.stream()
+
+              .filter(useCase -> {
+
+                  String normalizedName = normalizeUseCaseName(useCase.getUseCaseName());
+
+                  return taskUseCaseNames.contains(normalizedName)
+
+                          && !alreadyAssignedUseCaseNames.contains(normalizedName);
+
+              })
+
+              .mapToDouble(useCase -> {
+
+                  String normalizedName = normalizeUseCaseName(useCase.getUseCaseName());
+
+                  alreadyAssignedUseCaseNames.add(normalizedName);
+
+                  return useCase.getUcp() == null ? 0.0 : useCase.getUcp();
+
+              })
+
+              .sum();
+
+}
+
+private boolean isCodingTaskCompleted(ProjectScheduleTask task) {
+
+      if (task == null) {
+
+          return false;
+
+      }
+
+      List<ProjectScheduleTaskBreakdown> breakdowns =
+
+              task.getTaskBreakdowns();
+
+      if (breakdowns == null || breakdowns.isEmpty()) {
+
+          return "Completed".equalsIgnoreCase(
+
+                  task.getStatus() == null
+
+                          ? ""
+
+                          : task.getStatus().trim()
+
+          );
+
+      }
+
+      return breakdowns.stream().allMatch(breakdown ->
+
+              "Completed".equalsIgnoreCase(
+
+                      breakdown.getStatus() == null
+
+                              ? ""
+
+                              : breakdown.getStatus().trim()
+
+              )
+
+      );
+
+}
+
+private Double calculateActualUseCaseSize(
+
+          List<EstimationUseCase> useCases,
+
+          ProjectSchedule schedule) {
+
+      if (useCases == null || useCases.isEmpty()
+
+              || schedule == null || schedule.getTasks() == null) {
+
+          return 0.0;
+
+      }
+
+      Set<String> countedUseCaseNames = new HashSet<>();
+
+      double actualUcp = 0.0;
+
+      for (ProjectScheduleTask task : getCodingTasks(schedule)) {
+
+          Double taskUcp = calculateTaskUseCaseUcp(
+
+                  task,
+
+                  useCases,
+
+                  countedUseCaseNames
+
+          );
+
+          if (isCodingTaskCompleted(task)) {
+
+              actualUcp += taskUcp;
+
+          }
+
+      }
+
+      return actualUcp;
+
+}
+
 }

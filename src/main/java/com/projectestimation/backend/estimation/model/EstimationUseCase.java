@@ -1,5 +1,6 @@
 package com.projectestimation.backend.estimation.model;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -25,4 +26,7 @@ public class EstimationUseCase {
     private String useCaseName;
 
     private String complexity;
+    
+    @Column(name = "ucp")
+    private Double ucp;
 }

@@ -50,23 +50,21 @@ public class PmpReviewController {
                 reviewService.getStatus(opportunityId));
     }
 
-    @GetMapping("/documents/{documentType}")
-    public ResponseEntity<String> getDocument(
-            @PathVariable Long opportunityId,
-            @PathVariable String documentType) {
+    
+@GetMapping("/documents/{documentType}")
+public ResponseEntity<String> getDocument(
+        @PathVariable Long opportunityId,
+        @PathVariable String documentType) throws IOException {
 
-        PmpReviewDocument document = reviewService.getDocument(
-                opportunityId,
-                validateDocumentType(documentType));
+    String content = reviewService.getDocumentText(
+            opportunityId,
+            validateDocumentType(documentType));
 
-        if (!"GENERATED".equals(document.getStatus())) {
-            return ResponseEntity.notFound().build();
-        }
+    return ResponseEntity.ok()
+            .contentType(MediaType.TEXT_PLAIN)
+            .body(content);
+}
 
-        return ResponseEntity.ok()
-                .contentType(MediaType.TEXT_PLAIN)
-                .body(document.getDocumentContent());
-    }
 
     /**
      * Downloads review notes as DOCX and defect tracking as XLS.

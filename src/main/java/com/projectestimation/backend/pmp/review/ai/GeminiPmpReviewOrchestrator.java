@@ -1,19 +1,21 @@
 package com.projectestimation.backend.pmp.review.ai;
 
 import com.projectestimation.backend.common.ai.GeminiClient;
+import com.projectestimation.backend.common.ai.gateway.AiGateway;
+
 import org.springframework.stereotype.Component;
 
 @Component
 public class GeminiPmpReviewOrchestrator {
 
-    private final GeminiClient geminiClient;
+    private final AiGateway aiGateway;
     private final PmpReviewPromptBuilder promptBuilder;
 
     public GeminiPmpReviewOrchestrator(
-            GeminiClient geminiClient,
+    		AiGateway aiGateway,
             PmpReviewPromptBuilder promptBuilder) {
 
-        this.geminiClient = geminiClient;
+        this.aiGateway = aiGateway;
         this.promptBuilder = promptBuilder;
     }
 
@@ -35,7 +37,7 @@ public class GeminiPmpReviewOrchestrator {
         );
 
         try {
-            return geminiClient.generateJsonContent(prompt, 8192);
+            return aiGateway.generateJsonContent(prompt, 8192);
         } catch (Exception exception) {
             throw new IllegalStateException(
                 "Gemini failed to generate " + documentType,
