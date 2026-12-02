@@ -331,12 +331,17 @@ public class CalculationService {
 		EstimationAnalysis analysis = estimationAnalysisRepository.findByOpportunityId(request.getOpportunityId())
 				.orElseThrow(() -> new ResourceNotFoundException("Estimation Analysis not found"));
 
-		if (analysis.getUucp() == null || analysis.getTcf() == null || analysis.getEf() == null) {
-
-			throw new BadRequestException("UUCP, TCF and EF must be calculated before final calculation.");
+		if (analysis.getActorWeight() == null || analysis.getUucp() == null
+				|| analysis.getTcf() == null || analysis.getEf() == null) {
+			throw new BadRequestException("Actor Weight, UUCP, TCF and EF must be calculated before final calculation.");
+		}
+		if (request.getBenchmarkProductivityRatio() == null
+				|| request.getBenchmarkProductivityRatio() <= 0) {
+			throw new BadRequestException("Benchmark Productivity Ratio must be greater than zero.");
 		}
 
-		double ucp = analysis.getUucp() * analysis.getTcf() * analysis.getEf();
+		double ucp = (analysis.getActorWeight() + analysis.getUucp())
+				* analysis.getTcf() * analysis.getEf();
 
 		double hoursOfEffort = ucp / request.getBenchmarkProductivityRatio();
 
@@ -1585,7 +1590,8 @@ public class CalculationService {
 				};
 				totalUucw += mult;
 			}
-			analysis.setUucp(totalAw + totalUucw);
+			// UUCP stores use-case weight only. Actor Weight remains separate.
+			analysis.setUucp(totalUucw);
 
 			// 3. Sync Technical Factors
 			List<EstimationTechnicalFactor> existingTf = estimationTechnicalFactorRepository.findByEstimationAnalysisId(analysis.getId());
@@ -1643,8 +1649,10 @@ public class CalculationService {
 			}
 
 			// Recalculate UCP and HoursOfEffort
-			if (analysis.getUucp() != null && analysis.getTcf() != null && analysis.getEf() != null) {
-				double ucp = analysis.getUucp() * analysis.getTcf() * analysis.getEf();
+			if (analysis.getActorWeight() != null && analysis.getUucp() != null
+					&& analysis.getTcf() != null && analysis.getEf() != null) {
+				double ucp = (analysis.getActorWeight() + analysis.getUucp())
+						* analysis.getTcf() * analysis.getEf();
 				analysis.setUcp(ucp);
 				if (analysis.getBenchmarkProductivityRatio() != null && analysis.getBenchmarkProductivityRatio() > 0) {
 					double hours = ucp / analysis.getBenchmarkProductivityRatio();
@@ -1652,6 +1660,9 @@ public class CalculationService {
 					if (analysis.getHourlyRate() != null) {
 						analysis.setProjectPrice(analysis.getHourlyRate().multiply(BigDecimal.valueOf(hours)));
 					}
+				} else {
+					analysis.setHoursOfEffort(0.0);
+					analysis.setProjectPrice(BigDecimal.ZERO);
 				}
 			}
 
@@ -1890,51 +1901,80 @@ public class CalculationService {
 		    estimationEnvironmentalFactorRepository.deleteByEstimationAnalysisId(analysis.getId());
 		}
 
-	    analysis.setActorWeight(
-	            request.getActorWeight());
-
-	    analysis.setUucp(
-	            request.getUucp());
-
-	    analysis.setTcf(
-	            request.getTcf());
-
-	    analysis.setEf(
-	            request.getEf());
-
-	    analysis.setUcp(
-	            request.getUcp());
-
-	    analysis.setBenchmarkProductivityRatio(
-	            request.getBenchmarkProductivityRatio());
-
-	    analysis.setHoursOfEffort(
-	            request.getHoursOfEffort());
-	    
 	    analysis.setCurrency(request.getCurrency());
-	    
 	    analysis.setHourlyRate(request.getHourlyRate());
-	    
-	    analysis.setProjectPrice(request.getProjectPrice());
+	    analysis.setBenchmarkProductivityRatio(request.getBenchmarkProductivityRatio());
 
-	    analysis =
-	            estimationAnalysisRepository.save(analysis);
+	    analysis = estimationAnalysisRepository.save(analysis);
 
-	    saveActors(
-	            analysis,
-	            request.getActors());
+	    saveActors(analysis, request.getActors());
+	    saveUseCases(analysis, request.getUseCases());
+	    saveTechnicalFactors(analysis, request.getTechnicalFactors());
+	    saveEnvironmentalFactors(analysis, request.getEnvironmentalFactors());
 
-	    saveUseCases(
-	            analysis,
-	            request.getUseCases());
+	    // Recalculate every derived value from the saved input rows. Do not trust
+	    // frontend totals, so initial calculation, save, reload and Excel sync agree.
+	    int actorWeight = 0;
+	    if (request.getActors() != null) {
+	        for (ActorDto actor : request.getActors()) {
+	            if (actor.getActorType() == null) continue;
+	            actorWeight += switch (actor.getActorType().trim().toUpperCase()) {
+	                case "SIMPLE" -> 1;
+	                case "AVERAGE" -> 2;
+	                case "COMPLEX" -> 3;
+	                default -> 0;
+	            };
+	        }
+	    }
 
-	    saveTechnicalFactors(
-	            analysis,
-	            request.getTechnicalFactors());
+	    int uucp = 0;
+	    if (request.getUseCases() != null) {
+	        for (UseCaseDto useCase : request.getUseCases()) {
+	            if (useCase.getComplexity() == null) continue;
+	            uucp += switch (useCase.getComplexity().trim().toUpperCase()) {
+	                case "SIMPLE" -> 5;
+	                case "AVERAGE" -> 10;
+	                case "COMPLEX" -> 15;
+	                default -> 0;
+	            };
+	        }
+	    }
 
-	    saveEnvironmentalFactors(
-	            analysis,
-	            request.getEnvironmentalFactors());
+	    double technicalWeightedSum = 0.0;
+	    if (request.getTechnicalFactors() != null) {
+	        for (TechnicalFactorDto factor : request.getTechnicalFactors()) {
+	            if (factor.getMultiplier() != null && factor.getMagnitude() != null) {
+	                technicalWeightedSum += factor.getMultiplier() * factor.getMagnitude();
+	            }
+	        }
+	    }
+
+	    double environmentalWeightedSum = 0.0;
+	    if (request.getEnvironmentalFactors() != null) {
+	        for (EnvironmentalFactorDto factor : request.getEnvironmentalFactors()) {
+	            if (factor.getMultiplier() != null && factor.getMagnitude() != null) {
+	            	environmentalWeightedSum += factor.getMultiplier() * factor.getMagnitude();
+	            }
+	        }
+	    }
+
+	    double tcf = 0.6 + (technicalWeightedSum / 100.0);
+	    double ef = 1.4 - (0.03 * environmentalWeightedSum);
+	    double ucp = (actorWeight + uucp) * tcf * ef;
+	    Double benchmark = request.getBenchmarkProductivityRatio();
+	    double hoursOfEffort = benchmark != null && benchmark > 0 ? ucp / benchmark : 0.0;
+	    BigDecimal projectPrice = request.getHourlyRate() != null
+	            ? request.getHourlyRate().multiply(BigDecimal.valueOf(hoursOfEffort))
+	            : BigDecimal.ZERO;
+
+	    analysis.setActorWeight(actorWeight);
+	    analysis.setUucp(uucp);
+	    analysis.setTcf(tcf);
+	    analysis.setEf(ef);
+	    analysis.setUcp(ucp);
+	    analysis.setHoursOfEffort(hoursOfEffort);
+	    analysis.setProjectPrice(projectPrice);
+	    analysis = estimationAnalysisRepository.save(analysis);
 
 	    persistEstimationWorkbook(request.getOpportunityId(), analysis);
 

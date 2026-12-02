@@ -149,6 +149,13 @@ public class ProjectScheduleService {
 		            "Project start date and end date must be working days."
 		    );
 		}
+		
+		if (request.getEstimatedHours() == null
+		        || request.getEstimatedHours() <= 0) {
+		    throw new IllegalArgumentException(
+		            "Valid estimation effort is required to generate the schedule."
+		    );
+		}
 
 		// Delete existing Project Metrics before deleting schedule tasks
 		// because ProjectMetricsSprint references ProjectScheduleTask.
