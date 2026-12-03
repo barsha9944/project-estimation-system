@@ -1,5 +1,6 @@
 package com.projectestimation.backend.review.dto;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import com.projectestimation.backend.review.model.DocumentReviewType;
@@ -41,4 +42,7 @@ public class DocumentReviewStatusDto {
     private ReviewStatus dataSheetStatus;
     private boolean dataSheetAvailable;
     private String dataSheetFileName;
+
+    private LocalDate reviewDocumentDate;
+    private String failureReason;
 }

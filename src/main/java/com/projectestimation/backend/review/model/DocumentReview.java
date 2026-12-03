@@ -1,5 +1,6 @@
 package com.projectestimation.backend.review.model;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import com.projectestimation.backend.opportunity.model.Opportunity;
@@ -100,6 +101,12 @@ public class DocumentReview {
 
     @Column(name = "findings_data", columnDefinition = "TEXT")
     private String findingsData;
+
+    @Column(name = "review_document_date")
+    private LocalDate reviewDocumentDate;
+
+    @Column(name = "failure_reason", length = 2000)
+    private String failureReason;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
