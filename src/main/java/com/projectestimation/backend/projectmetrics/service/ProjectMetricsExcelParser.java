@@ -265,20 +265,48 @@ public class ProjectMetricsExcelParser {
         return dataFormatter.formatCellValue(cell).trim();
     }
 
-    private Double getDouble(Row row, int col) {
-        Cell cell = row.getCell(col);
-        if (cell == null || cell.getCellType() == CellType.BLANK) return null;
-        if (cell.getCellType() == CellType.NUMERIC) {
-            return cell.getNumericCellValue();
+    
+private Double getDouble(Row row, int col) {
+    Cell cell = row.getCell(col);
+
+    if (cell == null) {
+        return null;
+    }
+
+    CellType cellType = cell.getCellType();
+
+    // Handle Excel formula cells using their cached result.
+    if (cellType == CellType.FORMULA) {
+        cellType = cell.getCachedFormulaResultType();
+    }
+
+    if (cellType == CellType.BLANK) {
+        return null;
+    }
+
+    if (cellType == CellType.NUMERIC) {
+        double value = cell.getNumericCellValue();
+        return Double.isFinite(value) ? value : null;
+    }
+
+    if (cellType == CellType.STRING) {
+        String str = cell.getStringCellValue().trim();
+
+        if (str.isEmpty()) {
+            return null;
         }
-        String str = dataFormatter.formatCellValue(cell).trim();
-        if (str.isEmpty()) return null;
+
         try {
-            return Double.parseDouble(str);
+            double value = Double.parseDouble(str);
+            return Double.isFinite(value) ? value : null;
         } catch (NumberFormatException e) {
             return null;
         }
     }
+
+    return null;
+}
+
 
     private Integer getInt(Row row, int col) {
         Double d = getDouble(row, col);

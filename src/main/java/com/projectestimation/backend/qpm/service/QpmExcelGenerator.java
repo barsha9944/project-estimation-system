@@ -287,7 +287,7 @@ public class QpmExcelGenerator {
             StylePalette s) {
 
         sheet.setDisplayGridlines(true);
-        int[] widths = {36, 16, 16, 16, 16, 16, 16, 28};
+        int[] widths = {36, 18, 18, 18, 18, 18, 18, 28};
         for (int i = 0; i < widths.length; i++) {
             sheet.setColumnWidth(i, widths[i] * 256);
         }
@@ -299,16 +299,16 @@ public class QpmExcelGenerator {
         createSectionHeader(sheet, r++, 7, "1. Data Sufficiency & Modeling Readiness Assessment", s);
         Row sufRow1 = sheet.createRow(r++);
         setCell(sufRow1, 0, "Data Sufficiency Status", s.labelBold);
-        setCell(sufRow1, 1, stats.getDataSufficiencyStatus(), s.labelBold);
+        setCell(sufRow1, 1, safe(stats.getDataSufficiencyStatus()), s.labelBold);
         setCell(sufRow1, 2, "Sprint Observations", s.labelBold);
         setNumericCell(sufRow1, 3, stats.getSprintCount(), s.intData);
 
         Row sufRow2 = sheet.createRow(r++);
         setCell(sufRow2, 0, "Statistical Engine Assessment", s.labelBold);
-        setCell(sufRow2, 1, stats.getSufficiencyMessage(), s.textData);
+        setCell(sufRow2, 1, safe(stats.getSufficiencyMessage()), s.textData);
         sheet.addMergedRegion(new CellRangeAddress(sufRow2.getRowNum(), sufRow2.getRowNum(), 1, 7));
 
-        if (geminiAnalysis.getDataAssessment() != null) {
+        if (geminiAnalysis != null && geminiAnalysis.getDataAssessment() != null) {
             Row sufRow3 = sheet.createRow(r++);
             setCell(sufRow3, 0, "AI Quantitative Analyst Notes", s.labelBold);
             setCell(sufRow3, 1, safe(geminiAnalysis.getDataAssessment().getModelingSuitabilityNotes()), s.textData);
@@ -323,81 +323,133 @@ public class QpmExcelGenerator {
             setCell(descHdr, c, descCols[c], s.tableHeader);
         }
 
-        for (MetricDescriptiveStat stat : stats.getDescriptiveStats()) {
-            Row dr = sheet.createRow(r++);
-            setCell(dr, 0, stat.getMetricName(), s.textData);
-            setCell(dr, 1, stat.getUnit(), s.textData);
-            setNumericCell(dr, 2, stat.getCount(), s.intData);
-            setNullableDecimal(dr, 3, stat.getMean(), s.decimalData, s.textData);
-            setNullableDecimal(dr, 4, stat.getStdDev(), s.decimalData, s.textData);
-            setNullableDecimal(dr, 5, stat.getMin(), s.decimalData, s.textData);
-            setNullableDecimal(dr, 6, stat.getMax(), s.decimalData, s.textData);
-            setNullableDecimal(dr, 7, stat.getProjectTotalOrOverall(), s.decimalData, s.textData);
+        if (stats.getDescriptiveStats() != null) {
+            for (MetricDescriptiveStat stat : stats.getDescriptiveStats()) {
+                Row dr = sheet.createRow(r++);
+                setCell(dr, 0, safe(stat.getMetricName()), s.textData);
+                setCell(dr, 1, safe(stat.getUnit()), s.textData);
+                setNumericCell(dr, 2, stat.getCount(), s.intData);
+                setNullableDecimal(dr, 3, stat.getMean(), s.decimalData, s.textData);
+                setNullableDecimal(dr, 4, stat.getStdDev(), s.decimalData, s.textData);
+                setNullableDecimal(dr, 5, stat.getMin(), s.decimalData, s.textData);
+                setNullableDecimal(dr, 6, stat.getMax(), s.decimalData, s.textData);
+                setNullableDecimal(dr, 7, stat.getProjectTotalOrOverall(), s.decimalData, s.textData);
+            }
         }
 
         r++;
         createSectionHeader(sheet, r++, 7, "3. OLS Regression Models & ANOVA Analysis", s);
 
-        for (RegressionAnovaResult model : stats.getRegressionModels()) {
-            Row mTitle = sheet.createRow(r++);
-            setCell(mTitle, 0, model.getModelName(), s.subHeader);
-            sheet.addMergedRegion(new CellRangeAddress(mTitle.getRowNum(), mTitle.getRowNum(), 0, 7));
+        if (stats.getRegressionModels() != null) {
+            for (RegressionAnovaResult model : stats.getRegressionModels()) {
+                Row mTitle = sheet.createRow(r++);
+                setCell(mTitle, 0, safe(model.getModelName()), s.subHeader);
+                sheet.addMergedRegion(new CellRangeAddress(mTitle.getRowNum(), mTitle.getRowNum(), 0, 7));
 
-            if (!model.isComputable()) {
-                Row insuff = sheet.createRow(r++);
-                setCell(insuff, 0, "Status: INSUFFICIENT DATA", s.statusFail);
-                setCell(insuff, 1, model.getInsufficientDataReason(), s.textData);
-                sheet.addMergedRegion(new CellRangeAddress(insuff.getRowNum(), insuff.getRowNum(), 1, 7));
+                if (!model.isComputable()) {
+                    Row insuff = sheet.createRow(r++);
+                    setCell(insuff, 0, "Status: INSUFFICIENT DATA", s.statusFail);
+                    setCell(insuff, 1, safe(model.getInsufficientDataReason()), s.textData);
+                    sheet.addMergedRegion(new CellRangeAddress(insuff.getRowNum(), insuff.getRowNum(), 1, 7));
+                    r++;
+                    continue;
+                }
+
+                boolean multipleRegression = model.getPredictorCoefficients() != null
+                        && !model.getPredictorCoefficients().isEmpty();
+
+                if (multipleRegression) {
+                    Row equationLabel = sheet.createRow(r++);
+                    setCell(equationLabel, 0, "Regression Equation", s.labelBold);
+                    setCell(equationLabel, 1, safe(model.getRegressionEquation()), s.textData);
+                    sheet.addMergedRegion(new CellRangeAddress(equationLabel.getRowNum(), equationLabel.getRowNum(), 1, 7));
+
+                    Row coefficientHeader = sheet.createRow(r++);
+                    setCell(coefficientHeader, 0, "Predictor", s.tableHeader);
+                    setCell(coefficientHeader, 1, "Coefficient", s.tableHeader);
+                    sheet.addMergedRegion(new CellRangeAddress(coefficientHeader.getRowNum(), coefficientHeader.getRowNum(), 1, 2));
+                    setCell(coefficientHeader, 3, "Role", s.tableHeader);
+                    sheet.addMergedRegion(new CellRangeAddress(coefficientHeader.getRowNum(), coefficientHeader.getRowNum(), 3, 7));
+
+                    Row interceptRow = sheet.createRow(r++);
+                    setCell(interceptRow, 0, "Intercept", s.labelBold);
+                    setNullableDecimal(interceptRow, 1, model.getIntercept(), s.decimalData, s.textData);
+                    sheet.addMergedRegion(new CellRangeAddress(interceptRow.getRowNum(), interceptRow.getRowNum(), 1, 2));
+                    setCell(interceptRow, 3, "Constant term", s.textData);
+                    sheet.addMergedRegion(new CellRangeAddress(interceptRow.getRowNum(), interceptRow.getRowNum(), 3, 7));
+
+                    for (QpmStatisticalSummary.RegressionCoefficient coefficient : model.getPredictorCoefficients()) {
+                        Row coefficientRow = sheet.createRow(r++);
+                        setCell(coefficientRow, 0, safe(coefficient.getPredictorName()), s.textData);
+                        setNullableDecimal(coefficientRow, 1, coefficient.getCoefficient(), s.decimalData, s.textData);
+                        sheet.addMergedRegion(new CellRangeAddress(coefficientRow.getRowNum(), coefficientRow.getRowNum(), 1, 2));
+                        setCell(coefficientRow, 3, "Independent variable", s.textData);
+                        sheet.addMergedRegion(new CellRangeAddress(coefficientRow.getRowNum(), coefficientRow.getRowNum(), 3, 7));
+                    }
+                } else {
+                    Row regHdr = sheet.createRow(r++);
+                    String[] regCols = {"Sample (N)", "Slope (b1)", "Intercept (b0)", "R-Squared", "Adj. R-Squared", "Std Error", "F-Statistic", "P-Value"};
+                    for (int c = 0; c < regCols.length; c++) {
+                        setCell(regHdr, c, regCols[c], s.tableHeader);
+                    }
+                    Row regVal = sheet.createRow(r++);
+                    setNumericCell(regVal, 0, model.getSampleSize(), s.intData);
+                    setNullableDecimal(regVal, 1, model.getSlope(), s.decimalData, s.textData);
+                    setNullableDecimal(regVal, 2, model.getIntercept(), s.decimalData, s.textData);
+                    setNullableDecimal(regVal, 3, model.getRSquared(), s.decimalData, s.textData);
+                    setNullableDecimal(regVal, 4, model.getAdjustedRSquared(), s.decimalData, s.textData);
+                    setNullableDecimal(regVal, 5, model.getStandardError(), s.decimalData, s.textData);
+                    setNullableDecimal(regVal, 6, model.getFStatistic(), s.decimalData, s.textData);
+                    setNullableDecimal(regVal, 7, model.getPValueApprox(), s.decimalData, s.textData);
+                }
+
+                Row modelStatsHeader = sheet.createRow(r++);
+                String[] modelStatsCols = {"Sample (N)", "R-Squared", "Adj. R-Squared", "Std Error", "F-Statistic", "P-Value", "Significant?", ""};
+                for (int c = 0; c < modelStatsCols.length; c++) {
+                    setCell(modelStatsHeader, c, modelStatsCols[c], s.tableHeader);
+                }
+                Row modelStats = sheet.createRow(r++);
+                setNumericCell(modelStats, 0, model.getSampleSize(), s.intData);
+                setNullableDecimal(modelStats, 1, model.getRSquared(), s.decimalData, s.textData);
+                setNullableDecimal(modelStats, 2, model.getAdjustedRSquared(), s.decimalData, s.textData);
+                setNullableDecimal(modelStats, 3, model.getStandardError(), s.decimalData, s.textData);
+                setNullableDecimal(modelStats, 4, model.getFStatistic(), s.decimalData, s.textData);
+                setNullableDecimal(modelStats, 5, model.getPValueApprox(), s.decimalData, s.textData);
+                setCell(modelStats, 6, model.getStatisticallySignificant() == null
+                        ? "N/A" : (model.getStatisticallySignificant() ? "YES" : "NO"), s.textData);
+
+                Row anovaHdr = sheet.createRow(r++);
+                String[] anovaCols = {"ANOVA Source", "df", "SS", "MS", "F-Statistic", "P-Value", "Significant (alpha=0.05)", ""};
+                for (int c = 0; c < anovaCols.length; c++) {
+                    setCell(anovaHdr, c, anovaCols[c], s.tableHeader);
+                }
+
+                Row aReg = sheet.createRow(r++);
+                setCell(aReg, 0, "Regression", s.labelBold);
+                setNullableInt(aReg, 1, model.getRegressionDf(), s.intData);
+                setNullableDecimal(aReg, 2, model.getRegressionSS(), s.decimalData, s.textData);
+                setNullableDecimal(aReg, 3, model.getRegressionMS(), s.decimalData, s.textData);
+                setNullableDecimal(aReg, 4, model.getFStatistic(), s.decimalData, s.textData);
+                setNullableDecimal(aReg, 5, model.getPValueApprox(), s.decimalData, s.textData);
+                setCell(aReg, 6, model.getStatisticallySignificant() == null
+                        ? "N/A" : (model.getStatisticallySignificant() ? "YES" : "NO"), s.textData);
+
+                Row aRes = sheet.createRow(r++);
+                setCell(aRes, 0, "Residual", s.labelBold);
+                setNullableInt(aRes, 1, model.getResidualDf(), s.intData);
+                setNullableDecimal(aRes, 2, model.getResidualSS(), s.decimalData, s.textData);
+                setNullableDecimal(aRes, 3, model.getResidualMS(), s.decimalData, s.textData);
+
+                Row aTot = sheet.createRow(r++);
+                setCell(aTot, 0, "Total", s.labelBold);
+                setNullableInt(aTot, 1, model.getTotalDf(), s.intData);
+                setNullableDecimal(aTot, 2, model.getTotalSS(), s.decimalData, s.textData);
                 r++;
-                continue;
             }
-
-            Row regHdr = sheet.createRow(r++);
-            String[] regCols = {"Sample (N)", "Slope (b1)", "Intercept (b0)", "R-Squared", "Adj. R-Squared", "Std Error", "F-Statistic", "P-Value"};
-            for (int c = 0; c < regCols.length; c++) {
-                setCell(regHdr, c, regCols[c], s.tableHeader);
-            }
-            Row regVal = sheet.createRow(r++);
-            setNumericCell(regVal, 0, model.getSampleSize(), s.intData);
-            setNumericCell(regVal, 1, model.getSlope(), s.decimalData);
-            setNumericCell(regVal, 2, model.getIntercept(), s.decimalData);
-            setNumericCell(regVal, 3, model.getRSquared(), s.decimalData);
-            setNumericCell(regVal, 4, model.getAdjustedRSquared(), s.decimalData);
-            setNumericCell(regVal, 5, model.getStandardError(), s.decimalData);
-            setNumericCell(regVal, 6, model.getFStatistic(), s.decimalData);
-            setNumericCell(regVal, 7, model.getPValueApprox(), s.decimalData);
-
-            Row anovaHdr = sheet.createRow(r++);
-            String[] anovaCols = {"ANOVA Source", "df", "SS", "MS (Formula)", "F (Formula)", "P-Value", "Significant (alpha=0.05)", ""};
-            for (int c = 0; c < anovaCols.length; c++) {
-                setCell(anovaHdr, c, anovaCols[c], s.tableHeader);
-            }
-
-            int regAnovaRow = r + 1;
-            Row aReg = sheet.createRow(r++);
-            setCell(aReg, 0, "Regression", s.labelBold);
-            setNumericCell(aReg, 1, model.getRegressionDf(), s.intData);
-            setNumericCell(aReg, 2, model.getRegressionSS(), s.decimalData);
-            setFormulaCell(aReg, 3, "IF(B" + regAnovaRow + ">0,C" + regAnovaRow + "/B" + regAnovaRow + ",0)", s.decimalData);
-            int resAnovaRow = regAnovaRow + 1;
-            setFormulaCell(aReg, 4, "IF(D" + resAnovaRow + ">0,D" + regAnovaRow + "/D" + resAnovaRow + ",0)", s.decimalData);
-            setNumericCell(aReg, 5, model.getPValueApprox(), s.decimalData);
-            setFormulaCell(aReg, 6, "IF(F" + regAnovaRow + "<0.05,\"YES\",\"NO\")", s.statusFormula);
-
-            Row aRes = sheet.createRow(r++);
-            setCell(aRes, 0, "Residual", s.labelBold);
-            setNumericCell(aRes, 1, model.getResidualDf(), s.intData);
-            setNumericCell(aRes, 2, model.getResidualSS(), s.decimalData);
-            setFormulaCell(aRes, 3, "IF(B" + resAnovaRow + ">0,C" + resAnovaRow + "/B" + resAnovaRow + ",0)", s.decimalData);
-
-            Row aTot = sheet.createRow(r++);
-            setCell(aTot, 0, "Total", s.labelBold);
-            setFormulaCell(aTot, 1, "B" + regAnovaRow + "+B" + resAnovaRow, s.intData);
-            setFormulaCell(aTot, 2, "C" + regAnovaRow + "+C" + resAnovaRow, s.decimalData);
-            r++;
         }
 
-        if (geminiAnalysis.getMetricRelationships() != null && !geminiAnalysis.getMetricRelationships().isEmpty()) {
+        if (geminiAnalysis != null && geminiAnalysis.getMetricRelationships() != null
+                && !geminiAnalysis.getMetricRelationships().isEmpty()) {
             createSectionHeader(sheet, r++, 7, "4. Metric Relationship Insights (AI Quantitative Analysis)", s);
             Row relHdr = sheet.createRow(r++);
             String[] relCols = {"Dependent Metric", "Independent Metric", "Direction", "Strength Assessment", "Rationale", "", "", ""};
@@ -417,10 +469,6 @@ public class QpmExcelGenerator {
             }
         }
     }
-
-    // =========================================================================
-    // SHEET 3: PPB-LMR BASELINES & MONTE CARLO (5,000 TRIALS)
-    // =========================================================================
 
     private void buildMonteCarloSheet(
             XSSFSheet sheet,

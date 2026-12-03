@@ -1,3 +1,4 @@
+
 package com.projectestimation.backend.qpm.dto;
 
 import java.util.List;
@@ -41,28 +42,52 @@ public class QpmStatisticalSummary {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class RegressionAnovaResult {
+
         private String modelName;
         private String dependentVariable;
         private String independentVariable;
+
         private int sampleSize;
         private boolean computable;
         private String insufficientDataReason;
+
+        // Existing single-variable regression fields (Models 1 and 3)
         private Double slope;
         private Double intercept;
+
+        // Multiple regression fields (Model 2)
+        private String regressionEquation;
+        private List<RegressionCoefficient> predictorCoefficients;
+
+        // Regression statistics
         private Double rSquared;
         private Double adjustedRSquared;
         private Double standardError;
+
+        // ANOVA statistics
         private Integer regressionDf;
         private Integer residualDf;
         private Integer totalDf;
+
         private Double regressionSS;
         private Double residualSS;
         private Double totalSS;
+
         private Double regressionMS;
         private Double residualMS;
+
         private Double fStatistic;
         private Double pValueApprox;
         private Boolean statisticallySignificant;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RegressionCoefficient {
+        private String predictorName;
+        private Double coefficient;
     }
 
     @Data

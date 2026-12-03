@@ -9,9 +9,7 @@ import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 import com.projectestimation.backend.projectmetrics.dto.ProjectMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.QualityMetricsResponse;
 import com.projectestimation.backend.projectmetrics.dto.SprintMetricsResponse;
-import com.projectestimation.backend.projectmetrics.dto.SummaryMetricsResponse;
 import com.projectestimation.backend.qpm.dto.QpmAnalysisResult;
 import com.projectestimation.backend.qpm.dto.QpmAnalysisResult.BaselineParameter;
 import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary;
@@ -19,6 +17,7 @@ import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary.MetricDescrip
 import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary.MonteCarloResult;
 import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary.PpbLmrBaseline;
 import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary.RegressionAnovaResult;
+import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary.RegressionCoefficient;
 import com.projectestimation.backend.qpm.dto.QpmStatisticalSummary.SimulationMetricSummary;
 
 @Service
@@ -188,13 +187,7 @@ public class QpmStatisticalEngine {
                 s -> s.getSummary() != null ? s.getSummary().getSizeVariance() : null,
                 s -> s.getSummary() != null ? s.getSummary().getEffortVariance() : null));
 
-        models.add(runOlsAndAnova(
-                "Model 2: Schedule Variance vs. Effort Variance",
-                "Schedule Variance (%)",
-                "Effort Variance (%)",
-                sprints,
-                s -> s.getSummary() != null ? s.getSummary().getEffortVariance() : null,
-                s -> s.getSummary() != null ? s.getSummary().getScheduleVariance() : null));
+        models.add(runDefectBasedMultipleRegression(sprints));
 
         models.add(runOlsAndAnova(
                 "Model 3: Post-Delivery Defect Leakage vs. Pre-Delivery Defect Density",
@@ -205,6 +198,515 @@ public class QpmStatisticalEngine {
                 s -> s.getQuality() != null ? s.getQuality().getPostDeliveryDefectDensity() : null));
 
         return models;
+    }
+
+
+    /**
+     * Model 2 relates sprint-level Overall Defect Density to defect metrics
+     * from Analysis, Design, Coding (including Code Review and Unit Testing),
+     * and SIT. Only observed DTO values are used; missing values are never
+     * imputed or derived here.
+     */
+    
+private RegressionAnovaResult runDefectBasedMultipleRegression(
+        List<SprintMetricsResponse> sprints) {
+
+    final String modelName =
+            "Model 2: Subprocess Defect Metrics vs. Overall Defect Density";
+    final String dependentName =
+            "Overall Defect Density (Defects/UCP)";
+
+    List<PredictorDefinition> candidates = new ArrayList<>();
+
+    candidates.add(new PredictorDefinition("Analysis Defect Density",
+            s -> s.getAnalysis() != null ? s.getAnalysis().getDefectDensity() : null));
+    candidates.add(new PredictorDefinition("Analysis Review Defects",
+            s -> s.getAnalysis() != null && s.getAnalysis().getReviewDefects() != null
+                    ? s.getAnalysis().getReviewDefects().doubleValue() : null));
+    candidates.add(new PredictorDefinition("Analysis Defect Rate",
+            s -> s.getAnalysis() != null ? s.getAnalysis().getDefectRate() : null));
+    candidates.add(new PredictorDefinition("Analysis Defect Detection Rate",
+            s -> s.getAnalysis() != null ? s.getAnalysis().getDefectDetectionRate() : null));
+
+    candidates.add(new PredictorDefinition("Design Defect Density",
+            s -> s.getDesign() != null ? s.getDesign().getDefectDensity() : null));
+    candidates.add(new PredictorDefinition("Design Review Defects",
+            s -> s.getDesign() != null && s.getDesign().getReviewDefects() != null
+                    ? s.getDesign().getReviewDefects().doubleValue() : null));
+    candidates.add(new PredictorDefinition("Design Defect Rate",
+            s -> s.getDesign() != null ? s.getDesign().getDefectRate() : null));
+    candidates.add(new PredictorDefinition("Design Defect Detection Rate",
+            s -> s.getDesign() != null ? s.getDesign().getDefectDetectionRate() : null));
+
+    candidates.add(new PredictorDefinition("Coding Defect Density",
+            s -> s.getCoding() != null ? s.getCoding().getDefectDensity() : null));
+    candidates.add(new PredictorDefinition("Code Review Defects",
+            s -> s.getCoding() != null && s.getCoding().getCodeReviewDefects() != null
+                    ? s.getCoding().getCodeReviewDefects().doubleValue() : null));
+    candidates.add(new PredictorDefinition("Unit Testing Defects",
+            s -> s.getCoding() != null && s.getCoding().getUnitTestingDefects() != null
+                    ? s.getCoding().getUnitTestingDefects().doubleValue() : null));
+    candidates.add(new PredictorDefinition("Code Review Detection Rate",
+            s -> s.getCoding() != null ? s.getCoding().getCodeReviewDetectionRate() : null));
+    candidates.add(new PredictorDefinition("Unit Testing Detection Rate",
+            s -> s.getCoding() != null ? s.getCoding().getUnitTestingDetectionRate() : null));
+    candidates.add(new PredictorDefinition("Coding Defect Rate",
+            s -> s.getCoding() != null ? s.getCoding().getDefectRate() : null));
+
+    candidates.add(new PredictorDefinition("SIT Test Case Review Defects",
+            s -> s.getSit() != null && s.getSit().getTestCaseReviewDefects() != null
+                    ? s.getSit().getTestCaseReviewDefects().doubleValue() : null));
+    candidates.add(new PredictorDefinition("SIT Defects",
+            s -> s.getSit() != null && s.getSit().getSitDefects() != null
+                    ? s.getSit().getSitDefects().doubleValue() : null));
+    candidates.add(new PredictorDefinition("SIT Test Case Review Detection Rate",
+            s -> s.getSit() != null ? s.getSit().getTestCaseReviewDetectionRate() : null));
+    candidates.add(new PredictorDefinition("SIT Detection Rate",
+            s -> s.getSit() != null ? s.getSit().getSitDetectionRate() : null));
+
+    // Keep only predictors with observed values and non-zero variance.
+    List<PredictorDefinition> usablePredictors = new ArrayList<>();
+
+    for (PredictorDefinition predictor : candidates) {
+        List<Double> values = extractValues(sprints, predictor.extractor);
+
+        if (values.size() < 2) {
+            continue;
+        }
+
+        double mean = values.stream()
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0.0);
+
+        double variance = values.stream()
+                .mapToDouble(v -> Math.pow(v - mean, 2))
+                .sum();
+
+        if (variance >= 1e-12) {
+            usablePredictors.add(predictor);
+        }
+    }
+
+    if (usablePredictors.isEmpty()) {
+        return RegressionAnovaResult.builder()
+                .modelName(modelName)
+                .dependentVariable(dependentName)
+                .independentVariable("Subprocess defect metrics")
+                .sampleSize(0)
+                .computable(false)
+                .insufficientDataReason(
+                        "No subprocess defect predictors have sufficient observed values and variance.")
+                .build();
+    }
+
+    int validYCount = 0;
+
+    for (SprintMetricsResponse sprint : sprints) {
+        Double y = sprint.getQuality() != null
+                ? sprint.getQuality().getOverallDefectDensity()
+                : null;
+
+        if (y != null && Double.isFinite(y)) {
+            validYCount++;
+        }
+    }
+
+    int maxPredictors = Math.min(3, validYCount - 2);
+
+    if (maxPredictors < 1) {
+        return RegressionAnovaResult.builder()
+                .modelName(modelName)
+                .dependentVariable(dependentName)
+                .independentVariable("Subprocess defect metrics")
+                .sampleSize(validYCount)
+                .computable(false)
+                .insufficientDataReason(
+                        "At least three valid sprint observations are required for a regression equation.")
+                .build();
+    }
+
+    // Search combinations rather than blindly using every available predictor.
+    PredictorSelection bestSelection = new PredictorSelection();
+
+    for (int size = 1; size <= maxPredictors; size++) {
+        findBestPredictorCombination(
+                sprints,
+                usablePredictors,
+                0,
+                size,
+                new ArrayList<>(),
+                bestSelection);
+    }
+
+    if (bestSelection.predictors == null) {
+        return RegressionAnovaResult.builder()
+                .modelName(modelName)
+                .dependentVariable(dependentName)
+                .independentVariable("Subprocess defect metrics")
+                .sampleSize(validYCount)
+                .computable(false)
+                .insufficientDataReason(
+                        "No non-singular predictor combination has enough complete sprint observations.")
+                .build();
+    }
+
+    List<PredictorDefinition> selectedPredictors = bestSelection.predictors;
+    List<Double> yValues = bestSelection.yValues;
+    List<double[]> xRows = bestSelection.xRows;
+
+    int n = yValues.size();
+    int p = selectedPredictors.size();
+
+    String independentNames = selectedPredictors.stream()
+            .map(item -> item.name)
+            .reduce((a, b) -> a + ", " + b)
+            .orElse("Subprocess defect metrics");
+
+    double[][] design = new double[n][p + 1];
+
+    for (int i = 0; i < n; i++) {
+        design[i][0] = 1.0;
+        System.arraycopy(xRows.get(i), 0, design[i], 1, p);
+    }
+
+    double[] coefficients =
+            solveLeastSquaresNormalEquations(design, toPrimitive(yValues));
+
+    if (coefficients == null) {
+        return RegressionAnovaResult.builder()
+                .modelName(modelName)
+                .dependentVariable(dependentName)
+                .independentVariable(independentNames)
+                .sampleSize(n)
+                .computable(false)
+                .insufficientDataReason(
+                        "Selected predictors are linearly dependent or numerically singular.")
+                .build();
+    }
+
+    double meanY = yValues.stream()
+            .mapToDouble(Double::doubleValue)
+            .average()
+            .orElse(0.0);
+
+    double totalSS = 0.0;
+    double residualSS = 0.0;
+
+    for (int i = 0; i < n; i++) {
+        double predicted = 0.0;
+
+        for (int j = 0; j < coefficients.length; j++) {
+            predicted += design[i][j] * coefficients[j];
+        }
+
+        double residual = yValues.get(i) - predicted;
+        residualSS += residual * residual;
+
+        double centered = yValues.get(i) - meanY;
+        totalSS += centered * centered;
+    }
+
+    int regressionDf = p;
+    int residualDf = n - p - 1;
+    int totalDf = n - 1;
+
+    double regressionSS = Math.max(0.0, totalSS - residualSS);
+    double regressionMS = regressionSS / regressionDf;
+    double residualMS = residualSS / residualDf;
+
+    double rSquared = totalSS > 1e-12
+            ? Math.max(0.0, Math.min(1.0, 1.0 - residualSS / totalSS))
+            : (residualSS < 1e-12 ? 1.0 : 0.0);
+
+    double adjustedRSquared = 1.0
+            - ((1.0 - rSquared) * totalDf / residualDf);
+
+    double standardError = Math.sqrt(Math.max(0.0, residualMS));
+
+    // With fewer than five residual degrees of freedom, do not report
+    // inferential F-test or p-value results as statistically reliable.
+    Double fStatistic = null;
+    Double pValue = null;
+    Boolean statisticallySignificant = null;
+
+    if (residualDf >= 5) {
+        fStatistic = residualMS > 1e-12
+                ? regressionMS / residualMS
+                : 0.0;
+
+        pValue = residualMS > 1e-12
+                ? computeFTestPValue(fStatistic, regressionDf, residualDf)
+                : 1.0;
+
+        statisticallySignificant = pValue < 0.05;
+    }
+
+    List<RegressionCoefficient> predictorCoefficients = new ArrayList<>();
+
+    for (int j = 0; j < p; j++) {
+        predictorCoefficients.add(
+                RegressionCoefficient.builder()
+                        .predictorName(selectedPredictors.get(j).name)
+                        .coefficient(coefficients[j + 1])
+                        .build());
+    }
+
+    StringBuilder equation = new StringBuilder(dependentName)
+            .append(" = ")
+            .append(String.format(
+                    java.util.Locale.US, "%.6f", coefficients[0]));
+
+    for (int j = 0; j < p; j++) {
+        equation.append(String.format(
+                java.util.Locale.US,
+                " %s %.6f × %s",
+                coefficients[j + 1] >= 0.0 ? "+" : "-",
+                Math.abs(coefficients[j + 1]),
+                selectedPredictors.get(j).name));
+    }
+
+    String limitationNote = residualDf < 5
+            ? "Equation fitted using " + n + " complete sprint observations and "
+                    + p + " predictors. Residual degrees of freedom = " + residualDf
+                    + ". Inferential significance testing is withheld because the sample is too small."
+            : null;
+
+    return RegressionAnovaResult.builder()
+            .modelName(modelName)
+            .dependentVariable(dependentName)
+            .independentVariable(independentNames)
+            .sampleSize(n)
+            .computable(true)
+            .insufficientDataReason(limitationNote)
+            .intercept(coefficients[0])
+            .regressionEquation(equation.toString())
+            .predictorCoefficients(predictorCoefficients)
+            .rSquared(rSquared)
+            .adjustedRSquared(adjustedRSquared)
+            .standardError(standardError)
+            .regressionDf(regressionDf)
+            .residualDf(residualDf)
+            .totalDf(totalDf)
+            .regressionSS(regressionSS)
+            .residualSS(residualSS)
+            .totalSS(totalSS)
+            .regressionMS(regressionMS)
+            .residualMS(residualMS)
+            .fStatistic(fStatistic)
+            .pValueApprox(pValue)
+            .statisticallySignificant(statisticallySignificant)
+            .build();
+}
+
+
+private void findBestPredictorCombination(
+        List<SprintMetricsResponse> sprints,
+        List<PredictorDefinition> candidates,
+        int start,
+        int targetSize,
+        List<PredictorDefinition> selected,
+        PredictorSelection best) {
+
+    if (selected.size() == targetSize) {
+        evaluatePredictorCombination(sprints, selected, best);
+        return;
+    }
+
+    for (int i = start; i <= candidates.size() - (targetSize - selected.size()); i++) {
+        selected.add(candidates.get(i));
+
+        findBestPredictorCombination(
+                sprints,
+                candidates,
+                i + 1,
+                targetSize,
+                selected,
+                best);
+
+        selected.remove(selected.size() - 1);
+    }
+}
+
+private void evaluatePredictorCombination(
+        List<SprintMetricsResponse> sprints,
+        List<PredictorDefinition> predictors,
+        PredictorSelection best) {
+
+    List<Double> yValues = new ArrayList<>();
+    List<double[]> xRows = new ArrayList<>();
+
+    for (SprintMetricsResponse sprint : sprints) {
+        Double y = sprint.getQuality() != null
+                ? sprint.getQuality().getOverallDefectDensity()
+                : null;
+
+        if (y == null || !Double.isFinite(y)) {
+            continue;
+        }
+
+        double[] row = new double[predictors.size()];
+        boolean complete = true;
+
+        for (int j = 0; j < predictors.size(); j++) {
+            Double value = predictors.get(j).extractor.apply(sprint);
+
+            if (value == null || !Double.isFinite(value)) {
+                complete = false;
+                break;
+            }
+
+            row[j] = value;
+        }
+
+        if (complete) {
+            yValues.add(y);
+            xRows.add(row);
+        }
+    }
+
+    int n = yValues.size();
+    int p = predictors.size();
+
+    // Require positive residual degrees of freedom.
+    if (n < p + 2) {
+        return;
+    }
+
+    double[][] design = new double[n][p + 1];
+
+    for (int i = 0; i < n; i++) {
+        design[i][0] = 1.0;
+        System.arraycopy(xRows.get(i), 0, design[i], 1, p);
+    }
+
+    // Reject singular combinations before considering them.
+    double[] testCoefficients =
+            solveLeastSquaresNormalEquations(design, toPrimitive(yValues));
+
+    if (testCoefficients == null) {
+        return;
+    }
+
+    int diversity = (int) predictors.stream()
+            .map(this::getPredictorGroup)
+            .distinct()
+            .count();
+
+    boolean better =
+            best.predictors == null
+            || n > best.sampleSize
+            || (n == best.sampleSize && diversity > best.subprocessDiversity)
+            || (n == best.sampleSize
+                    && diversity == best.subprocessDiversity
+                    && p > best.predictors.size());
+
+    if (better) {
+        best.predictors = new ArrayList<>(predictors);
+        best.yValues = new ArrayList<>(yValues);
+        best.xRows = new ArrayList<>(xRows);
+        best.sampleSize = n;
+        best.subprocessDiversity = diversity;
+    }
+}
+
+private String getPredictorGroup(PredictorDefinition predictor) {
+    if (predictor.name.startsWith("Analysis")) {
+        return "Analysis";
+    }
+
+    if (predictor.name.startsWith("Design")) {
+        return "Design";
+    }
+
+    if (predictor.name.startsWith("SIT")) {
+        return "SIT";
+    }
+
+    return "Coding";
+}
+
+private static class PredictorSelection {
+    private List<PredictorDefinition> predictors;
+    private List<Double> yValues;
+    private List<double[]> xRows;
+    private int sampleSize;
+    private int subprocessDiversity;
+}
+
+
+    /** Solves (X'X)b = X'y using partial-pivot Gaussian elimination. */
+    private double[] solveLeastSquaresNormalEquations(double[][] x, double[] y) {
+        int rows = x.length;
+        int columns = x[0].length;
+        double[][] augmented = new double[columns][columns + 1];
+
+        for (int r = 0; r < columns; r++) {
+            for (int c = 0; c < columns; c++) {
+                double sum = 0.0;
+                for (int i = 0; i < rows; i++) {
+                    sum += x[i][r] * x[i][c];
+                }
+                augmented[r][c] = sum;
+            }
+            double sumY = 0.0;
+            for (int i = 0; i < rows; i++) {
+                sumY += x[i][r] * y[i];
+            }
+            augmented[r][columns] = sumY;
+        }
+
+        for (int pivot = 0; pivot < columns; pivot++) {
+            int bestRow = pivot;
+            for (int r = pivot + 1; r < columns; r++) {
+                if (Math.abs(augmented[r][pivot]) > Math.abs(augmented[bestRow][pivot])) {
+                    bestRow = r;
+                }
+            }
+            if (Math.abs(augmented[bestRow][pivot]) < 1e-10) {
+                return null;
+            }
+            double[] temp = augmented[pivot];
+            augmented[pivot] = augmented[bestRow];
+            augmented[bestRow] = temp;
+
+            double divisor = augmented[pivot][pivot];
+            for (int c = pivot; c <= columns; c++) {
+                augmented[pivot][c] /= divisor;
+            }
+            for (int r = 0; r < columns; r++) {
+                if (r == pivot) continue;
+                double factor = augmented[r][pivot];
+                for (int c = pivot; c <= columns; c++) {
+                    augmented[r][c] -= factor * augmented[pivot][c];
+                }
+            }
+        }
+
+        double[] result = new double[columns];
+        for (int i = 0; i < columns; i++) {
+            result[i] = augmented[i][columns];
+            if (!Double.isFinite(result[i])) return null;
+        }
+        return result;
+    }
+
+    private double[] toPrimitive(List<Double> values) {
+        double[] result = new double[values.size()];
+        for (int i = 0; i < values.size(); i++) {
+            result[i] = values.get(i);
+        }
+        return result;
+    }
+
+    private static class PredictorDefinition {
+        private final String name;
+        private final Function<SprintMetricsResponse, Double> extractor;
+
+        private PredictorDefinition(String name, Function<SprintMetricsResponse, Double> extractor) {
+            this.name = name;
+            this.extractor = extractor;
+        }
     }
 
     private RegressionAnovaResult runOlsAndAnova(

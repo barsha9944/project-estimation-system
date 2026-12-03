@@ -118,6 +118,53 @@ public class GeminiQpmOrchestrator {
                 2. Y2 - Schedule: Schedule Variance within +/- 5%% ([-5.0%%, +5.0%%])
                 3. Y3 - Effort: Effort Variance within +/- 5%% ([-5.0%%, +5.0%%])
                
+        		MODEL 2 — DEFECT-BASED PROJECT PERFORMANCE MODEL
+
+The required Model 2 is a multiple linear regression model.
+
+Dependent variable (Y):
+- Overall Defect Density (Defects/UCP), taken from the sprint-level quality metrics.
+
+Candidate independent variables (X):
+1. Analysis:
+   - Analysis Defect Density
+   - Analysis Review Defects
+   - Analysis Defect Rate
+   - Analysis Defect Detection Rate
+2. Design:
+   - Design Defect Density
+   - Design Review Defects
+   - Design Defect Rate
+   - Design Defect Detection Rate
+3. Coding:
+   - Coding Defect Density
+   - Code Review Defects
+   - Unit Testing Defects
+   - Code Review Detection Rate
+   - Unit Testing Detection Rate
+   - Coding Defect Rate
+4. SIT:
+   - SIT Test Case Review Defects
+   - SIT Defects
+   - SIT Test Case Review Detection Rate
+   - SIT Detection Rate
+
+ANALYTICAL RULES FOR MODEL 2:
+- Analyze only the selected sprint observations.
+- Do not use project-level Total or aggregate rows as sprint observations.
+- Do not invent missing defect counts, defect densities, denominators, or detection rates.
+- Do not derive SIT Defect Density unless its denominator is explicitly supported by the supplied metric definitions.
+- Identify metrics that are missing or consistently zero.
+- Identify predictors that are mathematically derived from, or strongly dependent on, other predictors.
+- Do not recommend including mathematically redundant predictors together.
+- Consider lower-level activities such as Code Review and Unit Testing separately where their data is available.
+- Treat all listed independent variables as candidates, not mandatory predictors.
+- The Java statistical engine is responsible for calculating regression coefficients, R-squared, adjusted R-squared, ANOVA, F-statistic, and p-value.
+- Never invent or estimate regression coefficients in the AI response.
+- If the sample size is insufficient for the selected number of predictors, explicitly state that Model 2 is statistically insufficient.
+- Do not claim statistical significance without a valid calculation.
+
+Model 2 should explain how subprocess defect metrics relate to Overall Defect Density.
 
                 EXTRACTED SUMMARY METRICS DATA (FROM PHYSICAL EXCEL):
                 %s
