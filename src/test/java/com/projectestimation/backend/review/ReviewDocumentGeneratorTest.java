@@ -106,8 +106,8 @@ public class ReviewDocumentGeneratorTest {
             XSSFSheet sheet = workbook.getSheetAt(0);
             assertNotNull(sheet);
 
-            // Row 12 is header, Row 13 is finding 1
-            XSSFRow row1 = sheet.getRow(13);
+            // Row 15 is header, Row 16 is finding 1
+            XSSFRow row1 = sheet.getRow(16);
             assertNotNull(row1);
             assertTrue(row1.getCell(5).getStringCellValue().contains("validation rules"));
         }

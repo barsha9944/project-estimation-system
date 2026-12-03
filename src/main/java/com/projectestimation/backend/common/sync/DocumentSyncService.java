@@ -55,6 +55,8 @@ import com.projectestimation.backend.sdd.service.SddService;
 import com.projectestimation.backend.srs.model.Srs;
 import com.projectestimation.backend.srs.repository.SrsRepository;
 import com.projectestimation.backend.srs.service.SrsService;
+import com.projectestimation.backend.teamorganization.entity.ProjectTeamOrganization;
+import com.projectestimation.backend.teamorganization.repository.ProjectTeamOrganizationRepository;
 import com.projectestimation.backend.testcase.model.TestCase;
 import com.projectestimation.backend.testcase.repository.TestCaseRepository;
 import com.projectestimation.backend.testcase.service.TestCaseService;
@@ -96,6 +98,7 @@ public class DocumentSyncService {
     private final CarService carService;
     private final ProjectStatusReportRepository projectStatusReportRepository;
     private final PsrService psrService;
+    private final ProjectTeamOrganizationRepository projectTeamOrganizationRepository;
 
     public DocumentSyncService(
             OpportunityDocumentStorageService documentStorageService,
@@ -124,7 +127,8 @@ public class DocumentSyncService {
             CarAnalysisRepository carAnalysisRepository,
             @Lazy CarService carService,
             ProjectStatusReportRepository projectStatusReportRepository,
-            @Lazy PsrService psrService
+            @Lazy PsrService psrService,
+            ProjectTeamOrganizationRepository projectTeamOrganizationRepository
     ) {
         this.documentStorageService = documentStorageService;
         this.srsRepository = srsRepository;
@@ -153,6 +157,7 @@ public class DocumentSyncService {
         this.carService = carService;
         this.projectStatusReportRepository = projectStatusReportRepository;
         this.psrService = psrService;
+        this.projectTeamOrganizationRepository = projectTeamOrganizationRepository;
     }
 
     public SseEmitter subscribe(Long opportunityId) {
@@ -499,6 +504,31 @@ public class DocumentSyncService {
             }
         } catch (Exception e) {
             log.warn("Error checking Review document changes for opp {}: {}", opportunityId, e.getMessage());
+        }
+
+        // 15. Check Project Team Organization Excel
+        try {
+            ProjectTeamOrganization teamOrg = projectTeamOrganizationRepository.findByOpportunityId(opportunityId).orElse(null);
+            if (teamOrg != null && teamOrg.getFilePath() != null
+                    && documentStorageService.exists(opportunityId, teamOrg.getFilePath())) {
+                String currentHash = documentStorageService.getFileChecksum(opportunityId, teamOrg.getFilePath());
+                if (currentHash != null && (teamOrg.getFileHash() == null || !teamOrg.getFileHash().equals(currentHash))) {
+                    log.info("External change detected on Project Team Organization XLS for opportunity: {}", opportunityId);
+                    teamOrg.setFileHash(currentHash);
+                    teamOrg.setFileLastModified(documentStorageService.getLastModified(opportunityId, teamOrg.getFilePath()));
+                    projectTeamOrganizationRepository.save(teamOrg);
+                    detected.add(DocumentChangeEvent.of(
+                            opportunityId,
+                            "PROJECT_TEAM_ORGANIZATION",
+                            teamOrg.getFilePath(),
+                            "EXTERNAL_MODIFIED",
+                            currentHash,
+                            "Project Team Organization Excel updated on disk"
+                    ));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Error checking Project Team Organization changes for opp {}: {}", opportunityId, e.getMessage());
         }
 
         return detected;

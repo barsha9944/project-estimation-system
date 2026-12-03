@@ -40,5 +40,18 @@ public interface DocumentReviewRepository extends JpaRepository<DocumentReview, 
     );
 
     @EntityGraph(attributePaths = {"opportunity"})
+    List<DocumentReview> findByCycle1StatusInAndCycle1ScheduledAtLessThanEqual(
+            List<ReviewStatus> cycle1Statuses,
+            LocalDateTime currentTime
+    );
+
+    @EntityGraph(attributePaths = {"opportunity"})
+    List<DocumentReview> findByCycle1StatusAndCycle2StatusInAndCycle2ScheduledAtLessThanEqual(
+            ReviewStatus cycle1Status,
+            List<ReviewStatus> cycle2Statuses,
+            LocalDateTime currentTime
+    );
+
+    @EntityGraph(attributePaths = {"opportunity"})
     List<DocumentReview> findByOpportunityId(Long opportunityId);
 }

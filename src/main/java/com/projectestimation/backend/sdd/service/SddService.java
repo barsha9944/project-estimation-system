@@ -212,13 +212,14 @@ public class SddService {
             sddRepository.save(sdd);
 
             try {
-                documentReviewService.initializeOrUpdateSchedule(
+                documentReviewService.initiateCycle1Immediately(
                         srsService.getOpportunity(opportunityId),
                         com.projectestimation.backend.review.model.DocumentReviewType.SDD,
                         java.time.LocalDateTime.now()
                 );
             } catch (Exception reviewEx) {
-                // Log but don't break SDD return
+                log.error("Failed to initiate SDD Cycle 1 review for opportunity {}: {}",
+                        opportunityId, reviewEx.getMessage(), reviewEx);
             }
 
             return generatedSdd;

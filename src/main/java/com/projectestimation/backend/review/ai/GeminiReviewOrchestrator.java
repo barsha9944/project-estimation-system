@@ -78,13 +78,10 @@ public class GeminiReviewOrchestrator {
             String response = aiGateway.generateJsonContent(prompt, 4096);
             ReviewFindingsResponseDto findingsResponse = parseResponse(response);
 
-            if (findingsResponse == null || findingsResponse.findings() == null || findingsResponse.findings().isEmpty()) {
-                // Fallback to closing the Cycle 1 findings if Gemini returned empty
-                List<ReviewFindingDto> updated = new ArrayList<>();
-                for (ReviewFindingDto f : cycle1Findings) {
-                    updated.add(f.withStatusAtReview2("Closed"));
-                }
-                return new ReviewFindingsResponseDto(updated, "All defects closed and approved.", true);
+            if (findingsResponse == null || findingsResponse.findings() == null
+                    || (cycle1Findings != null && !cycle1Findings.isEmpty() && findingsResponse.findings().isEmpty())) {
+                throw new AiGenerationFailedException(
+                        "Gemini returned empty Cycle 2 review findings for " + docType + " on opportunity: " + opportunityName);
             }
 
             return findingsResponse;
@@ -179,10 +176,11 @@ public class GeminiReviewOrchestrator {
         %s
         
         INSTRUCTIONS:
-        1. Re-evaluate each Cycle 1 finding against the current document content.
-        2. For each finding, determine 'statusAtReview2' as either "Closed", "Resolved", "Partially Resolved", or "Still Open".
-        3. Set 'approved' to true if the document is acceptable/approved, false otherwise.
-        4. Provide a concise summary comment.
+        1. Preserve EVERY Cycle 1 finding with its exact 'id', 'referenceSection', 'defect', 'recommendation', 'severity', and 'statusAtReview1'. Do NOT omit any Cycle 1 finding.
+        2. Re-evaluate each Cycle 1 finding against the current document content and set 'statusAtReview2' as either "Closed", "Resolved", "Partially Resolved", or "Still Open".
+        3. If you discover any genuinely new defect in the current document not covered by Cycle 1, append it with the next sequential 'id', 'statusAtReview1': "N/A", and 'statusAtReview2': "Open".
+        4. Set 'approved' to true only if all findings are resolved/closed and the document is acceptable, false otherwise.
+        5. Provide a concise summary comment.
         
         OUTPUT FORMAT:
         Return ONLY a JSON object adhering to this schema:

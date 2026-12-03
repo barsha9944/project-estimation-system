@@ -33,7 +33,12 @@ public class ReviewSchedulerService {
                     try {
                         documentReviewService.processDueCycle1(review.getId());
                     } catch (Exception e) {
-                        log.error("Error processing Cycle 1 review ID {}: {}", review.getId(), e.getMessage(), e);
+                        log.error("Error processing Cycle 1 review ID {} (oppId={}, docType={}, status={}): {}",
+                                review.getId(),
+                                review.getOpportunity() != null ? review.getOpportunity().getId() : null,
+                                review.getDocumentType(),
+                                review.getCycle1Status(),
+                                e.getMessage(), e);
                     }
                 }
             }
@@ -50,7 +55,12 @@ public class ReviewSchedulerService {
                     try {
                         documentReviewService.processDueCycle2(review.getId());
                     } catch (Exception e) {
-                        log.error("Error processing Cycle 2 review ID {}: {}", review.getId(), e.getMessage(), e);
+                        log.error("Error processing Cycle 2 review ID {} (oppId={}, docType={}, status={}): {}",
+                                review.getId(),
+                                review.getOpportunity() != null ? review.getOpportunity().getId() : null,
+                                review.getDocumentType(),
+                                review.getCycle2Status(),
+                                e.getMessage(), e);
                     }
                 }
             }

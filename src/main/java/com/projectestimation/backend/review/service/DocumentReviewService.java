@@ -3,14 +3,17 @@ package com.projectestimation.backend.review.service;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,18 +36,18 @@ import com.projectestimation.backend.review.repository.DocumentReviewRepository;
 import com.projectestimation.backend.sdd.dto.SddDto;
 import com.projectestimation.backend.sdd.model.Sdd;
 import com.projectestimation.backend.sdd.repository.SddRepository;
+import com.projectestimation.backend.sdd.service.SddService;
 import com.projectestimation.backend.srs.dto.SrsDto;
 import com.projectestimation.backend.srs.model.Srs;
 import com.projectestimation.backend.srs.repository.SrsRepository;
-
-import lombok.RequiredArgsConstructor;
+import com.projectestimation.backend.srs.service.SrsService;
 
 @Service
-@RequiredArgsConstructor
 public class DocumentReviewService {
 
     private static final Logger log = LogManager.getLogger(DocumentReviewService.class);
-    
+    private static final List<ReviewStatus> RETRYABLE_STATUSES = List.of(ReviewStatus.PENDING, ReviewStatus.FAILED);
+
     private final DocumentReviewRepository documentReviewRepository;
     private final OpportunityRepository opportunityRepository;
     private final ProjectTeamRepository projectTeamRepository;
@@ -54,7 +57,37 @@ public class DocumentReviewService {
     private final OpportunityDocumentStorageService documentStorageService;
     private final SrsRepository srsRepository;
     private final SddRepository sddRepository;
+    private final SrsService srsService;
+    private final SddService sddService;
     private final ObjectMapper objectMapper;
+
+    public DocumentReviewService(
+            DocumentReviewRepository documentReviewRepository,
+            OpportunityRepository opportunityRepository,
+            ProjectTeamRepository projectTeamRepository,
+            ReviewNoteGenerator reviewNoteGenerator,
+            ReviewDataSheetGenerator reviewDataSheetGenerator,
+            GeminiReviewOrchestrator geminiReviewOrchestrator,
+            OpportunityDocumentStorageService documentStorageService,
+            SrsRepository srsRepository,
+            SddRepository sddRepository,
+            @Lazy SrsService srsService,
+            @Lazy SddService sddService,
+            ObjectMapper objectMapper
+    ) {
+        this.documentReviewRepository = documentReviewRepository;
+        this.opportunityRepository = opportunityRepository;
+        this.projectTeamRepository = projectTeamRepository;
+        this.reviewNoteGenerator = reviewNoteGenerator;
+        this.reviewDataSheetGenerator = reviewDataSheetGenerator;
+        this.geminiReviewOrchestrator = geminiReviewOrchestrator;
+        this.documentStorageService = documentStorageService;
+        this.srsRepository = srsRepository;
+        this.sddRepository = sddRepository;
+        this.srsService = srsService;
+        this.sddService = sddService;
+        this.objectMapper = objectMapper;
+    }
 
     @Transactional
     public DocumentReview initializeOrUpdateSchedule(
@@ -67,6 +100,7 @@ public class DocumentReviewService {
         }
 
         LocalDateTime genTime = (generationTimestamp != null) ? generationTimestamp : LocalDateTime.now();
+        LocalDate reviewDate = genTime.toLocalDate().plusDays(1);
 
         DocumentReview review = documentReviewRepository
                 .findByOpportunityIdAndDocumentType(opportunity.getId(), documentType)
@@ -76,20 +110,22 @@ public class DocumentReviewService {
                         .build());
 
         review.setOriginalGeneratedAt(genTime);
+        review.setReviewDocumentDate(reviewDate);
+        review.setFailureReason(null);
 
-     // Schedule Cycle 1 on the same day as the original document
+        // Cycle 1 is scheduled immediately on original generation
         review.setCycle1ScheduledAt(genTime);
         review.setCycle1Status(ReviewStatus.PENDING);
         review.setCycle1GeneratedAt(null);
         review.setCycle1FilePath(null);
 
-        // Schedule Cycle 2 on the same day as the original document
+        // Cycle 2 preserves existing schedule timing and waits for Cycle 1 COMPLETED
         review.setCycle2ScheduledAt(genTime);
         review.setCycle2Status(ReviewStatus.PENDING);
         review.setCycle2GeneratedAt(null);
         review.setCycle2FilePath(null);
 
-        // Schedule Review Data Sheet on the same day
+        // Shared Review Data Sheet
         review.setDataSheetScheduledAt(genTime);
         review.setDataSheetStatus(ReviewStatus.PENDING);
         review.setDataSheetGeneratedAt(null);
@@ -97,37 +133,50 @@ public class DocumentReviewService {
 
         review.setFindingsData(null);
 
-        log.info("Initialized {} review lifecycle for opportunity {} ({}) with genTime: {}, Cycle1: {}, Cycle2: {}",
+        log.info("Initialized {} review lifecycle for opportunity {} ({}) with genTime={}, reviewDate={}, Cycle1={}, Cycle2={}",
                 documentType, opportunity.getId(), opportunity.getOpportunityName(),
-                genTime, review.getCycle1ScheduledAt(), review.getCycle2ScheduledAt());
+                genTime, reviewDate, review.getCycle1ScheduledAt(), review.getCycle2ScheduledAt());
 
         return documentReviewRepository.save(review);
     }
 
+    @Transactional
+    public DocumentReview initiateCycle1Immediately(
+            Opportunity opportunity,
+            DocumentReviewType documentType,
+            LocalDateTime generationTimestamp
+    ) {
+        DocumentReview review = initializeOrUpdateSchedule(opportunity, documentType, generationTimestamp);
+        processDueCycle1(review.getId());
+        return documentReviewRepository.findById(review.getId()).orElse(review);
+    }
+
     public List<DocumentReview> findDueCycle1Reviews(LocalDateTime now) {
         return documentReviewRepository
-                .findByCycle1StatusAndCycle1ScheduledAtLessThanEqual(
-                        ReviewStatus.PENDING,
+                .findByCycle1StatusInAndCycle1ScheduledAtLessThanEqual(RETRYABLE_STATUSES, now);
+    }
+
+    public List<DocumentReview> findDueCycle2Reviews(LocalDateTime now) {
+        return documentReviewRepository
+                .findByCycle1StatusAndCycle2StatusInAndCycle2ScheduledAtLessThanEqual(
+                        ReviewStatus.COMPLETED,
+                        RETRYABLE_STATUSES,
                         now
                 );
-    }
-    public List<DocumentReview> findDueCycle2Reviews(LocalDateTime now) {
-        return documentReviewRepository.findByCycle2StatusAndCycle2ScheduledAtLessThanEqual(
-                ReviewStatus.PENDING,
-                now
-        );
     }
 
     @Transactional
     public void processDueCycle1(Long reviewId) {
         DocumentReview review = documentReviewRepository.findById(reviewId).orElse(null);
         if (review == null) {
-            log.warn("DocumentReview not found for id: {}", reviewId);
+            log.warn("Cycle 1 skipped: DocumentReview not found for id={}", reviewId);
             return;
         }
 
-        if (review.getCycle1Status() == ReviewStatus.COMPLETED) {
-            log.info("Cycle 1 review already completed for review id {}", review.getId());
+        if (review.getCycle1Status() == ReviewStatus.COMPLETED
+                && review.getDataSheetStatus() == ReviewStatus.COMPLETED) {
+            log.info("Cycle 1 review already completed for oppId={}, docType={}, reviewId={}",
+                    review.getOpportunity().getId(), review.getDocumentType(), review.getId());
             return;
         }
 
@@ -136,8 +185,8 @@ public class DocumentReviewService {
         String oppName = opportunity.getOpportunityName();
         String sanitizedOpp = sanitizeFileName(oppName);
 
-        log.info("Processing due Cycle 1 review with Gemini for opportunity {} ({}) and docType {}",
-                opportunity.getId(), oppName, docType);
+        log.info("Processing Cycle 1 review with Gemini: oppId={}, docType={}, cycle=1, stage=START",
+                opportunity.getId(), docType);
 
         Optional<ProjectTeam> teamOpt = projectTeamRepository.findByOpportunityId(opportunity.getId());
         String teamLead = teamOpt.map(ProjectTeam::getTeamLead).orElse("Team Lead");
@@ -148,18 +197,16 @@ public class DocumentReviewService {
         String review1FileName = sanitizedOpp + "_" + docPrefix + "_review1.docx";
         String dataSheetFileName = sanitizedOpp + "_" + docPrefix + "_review_data_sheet.xlsx";
 
+        LocalDateTime reviewDateTime = resolveReviewDateTime(review);
+
         try {
-            // 1. Invoke Gemini to inspect actual document and produce 3-5 real findings
+            // 1. Read actual generated document and invoke Gemini
             ReviewFindingsResponseDto findingsResponse;
             if (docType == DocumentReviewType.SRS) {
-                Srs srs = srsRepository.findByOpportunityId(opportunity.getId())
-                        .orElseThrow(() -> new IllegalStateException("Generated SRS data not found for opportunity ID " + opportunity.getId()));
-                SrsDto srsDto = objectMapper.readValue(srs.getSrsData(), SrsDto.class);
+                SrsDto srsDto = loadLatestSrsDto(opportunity.getId());
                 findingsResponse = geminiReviewOrchestrator.reviewSrsCycle1(srsDto, oppName);
             } else {
-                Sdd sdd = sddRepository.findByOpportunityId(opportunity.getId())
-                        .orElseThrow(() -> new IllegalStateException("Generated SDD data not found for opportunity ID " + opportunity.getId()));
-                SddDto sddDto = objectMapper.readValue(sdd.getSddData(), SddDto.class);
+                SddDto sddDto = loadLatestSddDto(opportunity.getId());
                 findingsResponse = geminiReviewOrchestrator.reviewSddCycle1(sddDto, oppName);
             }
 
@@ -167,31 +214,30 @@ public class DocumentReviewService {
                     ? findingsResponse.findings()
                     : new ArrayList<>();
 
-            // 2. Generate and save Review Data Sheet XLSX
+            // 2. Generate and save Defect Tracking Sheet XLSX (date = documentGenerationDate + 1 day)
             byte[] dataSheetBytes = reviewDataSheetGenerator.generateReviewDataSheet(
                     docType,
                     oppName,
                     projectManager,
                     teamLead,
                     review.getOriginalGeneratedAt(),
-                    review.getOriginalGeneratedAt().plusDays(1),
-                    review.getOriginalGeneratedAt().plusDays(1),
+                    reviewDateTime,
+                    reviewDateTime,
                     mainDocName,
                     "1.0",
                     findings
             );
-            
             String dataSheetPath = saveFile(opportunity.getId(), dataSheetFileName, dataSheetBytes);
-            
-            // 3. Generate and save Review Note 1 DOCX
+
+            // 3. Generate and save Review Note 1 DOCX (date = documentGenerationDate + 1 day)
             byte[] note1Bytes = reviewNoteGenerator.generateReviewNote(
                     docType,
                     1,
                     oppName,
                     teamLead,
                     review.getOriginalGeneratedAt(),
-                    review.getOriginalGeneratedAt().plusDays(1),
-                    review.getOriginalGeneratedAt().plusDays(1),
+                    reviewDateTime,
+                    reviewDateTime,
                     dataSheetFileName,
                     mainDocName,
                     "1.0",
@@ -199,8 +245,10 @@ public class DocumentReviewService {
             );
             String note1Path = saveFile(opportunity.getId(), review1FileName, note1Bytes);
 
-            // Persist status and serialized findings for Cycle 2
+            // 4. Mark COMPLETED only after both documents are generated & persisted
             review.setFindingsData(objectMapper.writeValueAsString(findings));
+            review.setReviewDocumentDate(reviewDateTime.toLocalDate());
+            review.setFailureReason(null);
 
             review.setDataSheetStatus(ReviewStatus.COMPLETED);
             review.setDataSheetGeneratedAt(LocalDateTime.now());
@@ -211,13 +259,15 @@ public class DocumentReviewService {
             review.setCycle1FilePath(note1Path);
 
             documentReviewRepository.save(review);
-            log.info("Successfully completed Cycle 1 review for opportunity {} ({}) with {} findings",
-                    opportunity.getId(), oppName, findings.size());
+            log.info("Cycle 1 review COMPLETED: oppId={}, docType={}, cycle=1, findingsCount={}, notePath={}, sheetPath={}",
+                    opportunity.getId(), docType, findings.size(), note1Path, dataSheetPath);
 
         } catch (Exception e) {
-            log.error("Failed to generate Cycle 1 review for opportunity {} ({}): {}",
-                    opportunity.getId(), oppName, e.getMessage(), e);
+            log.error("Cycle 1 review FAILED: oppId={}, docType={}, cycle=1, status=FAILED, error={}",
+                    opportunity.getId(), docType, e.getMessage(), e);
             review.setCycle1Status(ReviewStatus.FAILED);
+            review.setDataSheetStatus(ReviewStatus.FAILED);
+            review.setFailureReason(truncateReason(e.getMessage()));
             documentReviewRepository.save(review);
         }
     }
@@ -226,22 +276,30 @@ public class DocumentReviewService {
     public void processDueCycle2(Long reviewId) {
         DocumentReview review = documentReviewRepository.findById(reviewId).orElse(null);
         if (review == null) {
-            log.warn("DocumentReview not found for id: {}", reviewId);
-            return;
-        }
-
-        if (review.getCycle2Status() == ReviewStatus.COMPLETED) {
-            log.info("Cycle 2 review already completed for review id {}", review.getId());
+            log.warn("Cycle 2 skipped: DocumentReview not found for id={}", reviewId);
             return;
         }
 
         Opportunity opportunity = review.getOpportunity();
         DocumentReviewType docType = review.getDocumentType();
+
+        if (review.getCycle1Status() != ReviewStatus.COMPLETED) {
+            log.warn("Cycle 2 skipped because Cycle 1 is not COMPLETED: oppId={}, docType={}, cycle1Status={}",
+                    opportunity.getId(), docType, review.getCycle1Status());
+            return;
+        }
+
+        if (review.getCycle2Status() == ReviewStatus.COMPLETED) {
+            log.info("Cycle 2 review already completed for oppId={}, docType={}, reviewId={}",
+                    opportunity.getId(), docType, review.getId());
+            return;
+        }
+
         String oppName = opportunity.getOpportunityName();
         String sanitizedOpp = sanitizeFileName(oppName);
 
-        log.info("Processing due Cycle 2 review with Gemini for opportunity {} ({}) and docType {}",
-                opportunity.getId(), oppName, docType);
+        log.info("Processing Cycle 2 review with Gemini: oppId={}, docType={}, cycle=2, stage=START",
+                opportunity.getId(), docType);
 
         Optional<ProjectTeam> teamOpt = projectTeamRepository.findByOpportunityId(opportunity.getId());
         String teamLead = teamOpt.map(ProjectTeam::getTeamLead).orElse("Team Lead");
@@ -251,6 +309,8 @@ public class DocumentReviewService {
         String mainDocName = sanitizedOpp + "_" + docPrefix + ".docx";
         String review2FileName = sanitizedOpp + "_" + docPrefix + "_review2.docx";
         String dataSheetFileName = sanitizedOpp + "_" + docPrefix + "_review_data_sheet.xlsx";
+
+        LocalDateTime reviewDateTime = resolveReviewDateTime(review);
 
         try {
             // 1. Load Cycle 1 findings
@@ -262,16 +322,14 @@ public class DocumentReviewService {
                 );
             }
 
-            // 2. Fetch current document content and invoke Gemini re-evaluation
+            // 2. Fetch latest actual document content and invoke Gemini Cycle 2 re-evaluation
             String docJson;
             if (docType == DocumentReviewType.SRS) {
-                Srs srs = srsRepository.findByOpportunityId(opportunity.getId())
-                        .orElseThrow(() -> new IllegalStateException("Generated SRS data not found for opportunity ID " + opportunity.getId()));
-                docJson = srs.getSrsData();
+                SrsDto srsDto = loadLatestSrsDto(opportunity.getId());
+                docJson = objectMapper.writeValueAsString(srsDto);
             } else {
-                Sdd sdd = sddRepository.findByOpportunityId(opportunity.getId())
-                        .orElseThrow(() -> new IllegalStateException("Generated SDD data not found for opportunity ID " + opportunity.getId()));
-                docJson = sdd.getSddData();
+                SddDto sddDto = loadLatestSddDto(opportunity.getId());
+                docJson = objectMapper.writeValueAsString(sddDto);
             }
 
             ReviewFindingsResponseDto cycle2Response = geminiReviewOrchestrator.reviewCycle2(
@@ -281,24 +339,25 @@ public class DocumentReviewService {
                     oppName
             );
 
-            List<ReviewFindingDto> updatedFindings = (cycle2Response != null && cycle2Response.findings() != null)
-                    ? cycle2Response.findings()
-                    : cycle1Findings;
+            List<ReviewFindingDto> mergedFindings = mergeCycle2Findings(
+                    cycle1Findings,
+                    cycle2Response != null ? cycle2Response.findings() : List.of()
+            );
 
             boolean isApproved = (cycle2Response != null && Boolean.TRUE.equals(cycle2Response.approved()));
 
-            // 3. Update the SAME Review Data Sheet XLSX
+            // 3. Update the SAME Defect Tracking Sheet XLSX preserving all existing defects
             byte[] updatedDataSheetBytes = reviewDataSheetGenerator.generateReviewDataSheet(
                     docType,
                     oppName,
                     projectManager,
                     teamLead,
                     review.getOriginalGeneratedAt(),
-                    review.getOriginalGeneratedAt().plusDays(1),
-                    review.getOriginalGeneratedAt().plusDays(1),
+                    reviewDateTime,
+                    reviewDateTime,
                     mainDocName,
                     "1.0",
-                    updatedFindings
+                    mergedFindings
             );
             String dataSheetPath = saveFile(opportunity.getId(), dataSheetFileName, updatedDataSheetBytes);
 
@@ -309,8 +368,8 @@ public class DocumentReviewService {
                     oppName,
                     teamLead,
                     review.getOriginalGeneratedAt(),
-                    review.getOriginalGeneratedAt().plusDays(1),
-                    review.getOriginalGeneratedAt().plusDays(1),
+                    reviewDateTime,
+                    reviewDateTime,
                     dataSheetFileName,
                     mainDocName,
                     "1.0",
@@ -318,23 +377,102 @@ public class DocumentReviewService {
             );
             String note2Path = saveFile(opportunity.getId(), review2FileName, note2Bytes);
 
-            review.setFindingsData(objectMapper.writeValueAsString(updatedFindings));
+            review.setFindingsData(objectMapper.writeValueAsString(mergedFindings));
+            review.setDataSheetStatus(ReviewStatus.COMPLETED);
+            review.setDataSheetGeneratedAt(LocalDateTime.now());
             review.setDataSheetFilePath(dataSheetPath);
 
             review.setCycle2Status(ReviewStatus.COMPLETED);
             review.setCycle2GeneratedAt(LocalDateTime.now());
             review.setCycle2FilePath(note2Path);
+            review.setFailureReason(null);
 
             documentReviewRepository.save(review);
-            log.info("Successfully completed Cycle 2 review for opportunity {} ({}) with approved={}",
-                    opportunity.getId(), oppName, isApproved);
+            log.info("Cycle 2 review COMPLETED: oppId={}, docType={}, cycle=2, totalFindings={}, approved={}, note2Path={}",
+                    opportunity.getId(), docType, mergedFindings.size(), isApproved, note2Path);
 
         } catch (Exception e) {
-            log.error("Failed to generate Cycle 2 review for opportunity {} ({}): {}",
-                    opportunity.getId(), oppName, e.getMessage(), e);
+            log.error("Cycle 2 review FAILED: oppId={}, docType={}, cycle=2, status=FAILED, error={}",
+                    opportunity.getId(), docType, e.getMessage(), e);
             review.setCycle2Status(ReviewStatus.FAILED);
+            review.setFailureReason(truncateReason(e.getMessage()));
             documentReviewRepository.save(review);
         }
+    }
+
+    /**
+     * Merges Cycle 2 findings into Cycle 1 findings so existing defects never disappear,
+     * continuing/resolved defects retain their original identity and Cycle 1 status,
+     * and any newly discovered Cycle 2 defects are appended with sequential IDs.
+     */
+    List<ReviewFindingDto> mergeCycle2Findings(
+            List<ReviewFindingDto> cycle1Findings,
+            List<ReviewFindingDto> cycle2Findings
+    ) {
+        List<ReviewFindingDto> base = cycle1Findings != null ? cycle1Findings : List.of();
+        List<ReviewFindingDto> incoming = cycle2Findings != null ? cycle2Findings : List.of();
+
+        Map<Integer, ReviewFindingDto> incomingById = new LinkedHashMap<>();
+        Map<String, ReviewFindingDto> incomingByDefect = new LinkedHashMap<>();
+        for (ReviewFindingDto f : incoming) {
+            if (f.id() != null) {
+                incomingById.putIfAbsent(f.id(), f);
+            }
+            if (f.defect() != null && !f.defect().isBlank()) {
+                incomingByDefect.putIfAbsent(f.defect().trim().toLowerCase(), f);
+            }
+        }
+
+        List<ReviewFindingDto> merged = new ArrayList<>();
+        int maxId = 0;
+
+        for (ReviewFindingDto c1 : base) {
+            int id = c1.id() != null ? c1.id() : (merged.size() + 1);
+            maxId = Math.max(maxId, id);
+
+            ReviewFindingDto match = incomingById.remove(id);
+            if (match == null && c1.defect() != null) {
+                match = incomingByDefect.remove(c1.defect().trim().toLowerCase());
+                if (match != null && match.id() != null) {
+                    incomingById.remove(match.id());
+                }
+            }
+
+            String status1 = (c1.statusAtReview1() != null && !c1.statusAtReview1().isBlank())
+                    ? c1.statusAtReview1() : "Open";
+            String status2 = (match != null && match.statusAtReview2() != null && !match.statusAtReview2().isBlank())
+                    ? match.statusAtReview2() : "Still Open";
+
+            merged.add(new ReviewFindingDto(
+                    id,
+                    c1.referenceSection(),
+                    c1.defect(),
+                    c1.recommendation(),
+                    c1.severity(),
+                    status1,
+                    status2
+            ));
+        }
+
+        for (ReviewFindingDto extra : incomingById.values()) {
+            maxId++;
+            String status1 = (extra.statusAtReview1() != null && !extra.statusAtReview1().isBlank())
+                    ? extra.statusAtReview1() : "N/A";
+            String status2 = (extra.statusAtReview2() != null && !extra.statusAtReview2().isBlank())
+                    ? extra.statusAtReview2() : "Open";
+
+            merged.add(new ReviewFindingDto(
+                    maxId,
+                    extra.referenceSection(),
+                    extra.defect(),
+                    extra.recommendation(),
+                    extra.severity(),
+                    status1,
+                    status2
+            ));
+        }
+
+        return merged;
     }
 
     public DocumentReviewStatusDto getReviewStatus(Long opportunityId, DocumentReviewType docType) {
@@ -372,6 +510,8 @@ public class DocumentReviewService {
                 .dataSheetStatus(review.getDataSheetStatus())
                 .dataSheetAvailable(review.getDataSheetStatus() == ReviewStatus.COMPLETED)
                 .dataSheetFileName(sanitizedOpp + "_" + docPrefix + "_review_data_sheet.xlsx")
+                .reviewDocumentDate(review.getReviewDocumentDate())
+                .failureReason(review.getFailureReason())
                 .build();
     }
 
@@ -423,11 +563,51 @@ public class DocumentReviewService {
         return sanitizeFileName(opportunity.getOpportunityName()) + "_" + docPrefix + "_review_data_sheet.xlsx";
     }
 
+    private SrsDto loadLatestSrsDto(Long opportunityId) throws IOException {
+        if (srsService != null) {
+            SrsDto latest = srsService.getGeneratedSrs(opportunityId);
+            if (latest != null) {
+                return latest;
+            }
+        }
+        Srs srs = srsRepository.findByOpportunityId(opportunityId)
+                .orElseThrow(() -> new IllegalStateException("Generated SRS data not found for opportunity ID " + opportunityId));
+        return objectMapper.readValue(srs.getSrsData(), SrsDto.class);
+    }
+
+    private SddDto loadLatestSddDto(Long opportunityId) throws IOException {
+        if (sddService != null) {
+            SddDto latest = sddService.getGeneratedSdd(opportunityId);
+            if (latest != null) {
+                return latest;
+            }
+        }
+        Sdd sdd = sddRepository.findByOpportunityId(opportunityId)
+                .orElseThrow(() -> new IllegalStateException("Generated SDD data not found for opportunity ID " + opportunityId));
+        return objectMapper.readValue(sdd.getSddData(), SddDto.class);
+    }
+
+    private LocalDateTime resolveReviewDateTime(DocumentReview review) {
+        LocalDateTime base = review.getOriginalGeneratedAt() != null
+                ? review.getOriginalGeneratedAt()
+                : LocalDateTime.now();
+        LocalDate reviewDate = review.getReviewDocumentDate() != null
+                ? review.getReviewDocumentDate()
+                : base.toLocalDate().plusDays(1);
+        return reviewDate.atTime(base.toLocalTime());
+    }
+
+    private String truncateReason(String message) {
+        if (message == null || message.isBlank()) {
+            return "Unknown review generation error";
+        }
+        return message.length() > 1950 ? message.substring(0, 1950) : message;
+    }
+
     private DocumentReview getCompletedReview(Long opportunityId, DocumentReviewType docType) {
         return documentReviewRepository.findByOpportunityIdAndDocumentType(opportunityId, docType)
                 .orElseThrow(() -> new ResourceNotFoundException(docType + " review schedule not found for opportunity ID: " + opportunityId));
     }
-
 
     private String saveFile(
             Long opportunityId,
@@ -441,7 +621,6 @@ public class DocumentReviewService {
                 content
         );
     }
-
 
     private byte[] readFileBytes(Long opportunityId, String filePathStr) throws IOException {
         Path path = documentStorageService.resolveStoredFilePath(opportunityId, filePathStr);

@@ -135,13 +135,14 @@ public class SrsService {
 	        srsRepository.save(srs);
 
 	        try {
-	            documentReviewService.initializeOrUpdateSchedule(
+	            documentReviewService.initiateCycle1Immediately(
 	                    opportunity,
 	                    com.projectestimation.backend.review.model.DocumentReviewType.SRS,
 	                    java.time.LocalDateTime.now()
 	            );
 	        } catch (Exception reviewEx) {
-	            // Log but don't break SRS return
+	            log.error("Failed to initiate SRS Cycle 1 review for opportunity {}: {}",
+	                    opportunityId, reviewEx.getMessage(), reviewEx);
 	        }
 
 	        return generatedSrs;
