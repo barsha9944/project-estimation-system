@@ -102,6 +102,8 @@ public class GeminiQpmOrchestrator {
                 You are a CMMI Level 5 Quantitative Project Management (QPM) and Project Performance Model (PPM) specialist.
 
                 Analyze the ACTUAL Summary Metrics Excel data provided below for this specific opportunity and produce a structured JSON analysis.
+                
+                Generate Project Performance model/Regression equation when there is no insufficient data or wherever possible based on the bussiness objectives
 
                 OPPORTUNITY CONTEXT:
                 - Opportunity ID: %d
@@ -115,6 +117,7 @@ public class GeminiQpmOrchestrator {
                 1. Y1 - Quality: Post-Delivery Defect Leakage <= 0.50 / UCP
                 2. Y2 - Schedule: Schedule Variance within +/- 5%% ([-5.0%%, +5.0%%])
                 3. Y3 - Effort: Effort Variance within +/- 5%% ([-5.0%%, +5.0%%])
+               
 
                 EXTRACTED SUMMARY METRICS DATA (FROM PHYSICAL EXCEL):
                 %s

@@ -499,12 +499,12 @@ public class QpmExcelGenerator {
         setCell(mcY1, 0, "Y1 - Defect Leakage (/UCP)", s.labelBold);
         setCell(mcY1, 1, "<= 0.50", s.textData);
         setFormulaCell(mcY1, 2, "AVERAGE(B" + excelStart + ":B" + excelEnd + ")", s.decimalData);
-        setFormulaCell(mcY1, 3, "STDEV.S(B" + excelStart + ":B" + excelEnd + ")", s.decimalData);
+        setFormulaCell(mcY1, 3, "STDEV(B" + excelStart + ":B" + excelEnd + ")", s.decimalData);
         setFormulaCell(mcY1, 4, "COUNTIF(B" + excelStart + ":B" + excelEnd + ",\"<=0.5\")/" + QpmStatisticalEngine.MONTE_CARLO_TRIALS, s.percentData);
         setFormulaCell(mcY1, 5, "MIN(B" + excelStart + ":B" + excelEnd + ")", s.decimalData);
-        setFormulaCell(mcY1, 6, "PERCENTILE.INC(B" + excelStart + ":B" + excelEnd + ",0.05)", s.decimalData);
-        setFormulaCell(mcY1, 7, "PERCENTILE.INC(B" + excelStart + ":B" + excelEnd + ",0.5)", s.decimalData);
-        setFormulaCell(mcY1, 8, "PERCENTILE.INC(B" + excelStart + ":B" + excelEnd + ",0.95)", s.decimalData);
+        setFormulaCell(mcY1, 6, "PERCENTILE(B" + excelStart + ":B" + excelEnd + ",0.05)", s.decimalData);
+        setFormulaCell(mcY1, 7, "PERCENTILE(B" + excelStart + ":B" + excelEnd + ",0.5)", s.decimalData);
+        setFormulaCell(mcY1, 8, "PERCENTILE(B" + excelStart + ":B" + excelEnd + ",0.95)", s.decimalData);
         setFormulaCell(mcY1, 9, "MAX(B" + excelStart + ":B" + excelEnd + ")", s.decimalData);
         setFormulaCell(mcY1, 10, "IF(E13>=0.8,\"Low Risk\",IF(E13>=0.5,\"Moderate Risk\",\"High Risk\"))", s.statusFormula);
 
@@ -513,12 +513,12 @@ public class QpmExcelGenerator {
         setCell(mcY2, 0, "Y2 - Schedule Variance (%)", s.labelBold);
         setCell(mcY2, 1, "+/- 5.0%", s.textData);
         setFormulaCell(mcY2, 2, "AVERAGE(C" + excelStart + ":C" + excelEnd + ")", s.decimalData);
-        setFormulaCell(mcY2, 3, "STDEV.S(C" + excelStart + ":C" + excelEnd + ")", s.decimalData);
+        setFormulaCell(mcY2, 3, "STDEV(C" + excelStart + ":C" + excelEnd + ")", s.decimalData);
         setFormulaCell(mcY2, 4, "COUNTIFS(C" + excelStart + ":C" + excelEnd + ",\">=-5\",C" + excelStart + ":C" + excelEnd + ",\"<=5\")/" + QpmStatisticalEngine.MONTE_CARLO_TRIALS, s.percentData);
         setFormulaCell(mcY2, 5, "MIN(C" + excelStart + ":C" + excelEnd + ")", s.decimalData);
-        setFormulaCell(mcY2, 6, "PERCENTILE.INC(C" + excelStart + ":C" + excelEnd + ",0.05)", s.decimalData);
-        setFormulaCell(mcY2, 7, "PERCENTILE.INC(C" + excelStart + ":C" + excelEnd + ",0.5)", s.decimalData);
-        setFormulaCell(mcY2, 8, "PERCENTILE.INC(C" + excelStart + ":C" + excelEnd + ",0.95)", s.decimalData);
+        setFormulaCell(mcY2, 6, "PERCENTILE(C" + excelStart + ":C" + excelEnd + ",0.05)", s.decimalData);
+        setFormulaCell(mcY2, 7, "PERCENTILE(C" + excelStart + ":C" + excelEnd + ",0.5)", s.decimalData);
+        setFormulaCell(mcY2, 8, "PERCENTILE(C" + excelStart + ":C" + excelEnd + ",0.95)", s.decimalData);
         setFormulaCell(mcY2, 9, "MAX(C" + excelStart + ":C" + excelEnd + ")", s.decimalData);
         setFormulaCell(mcY2, 10, "IF(E14>=0.8,\"Low Risk\",IF(E14>=0.5,\"Moderate Risk\",\"High Risk\"))", s.statusFormula);
 
@@ -527,12 +527,12 @@ public class QpmExcelGenerator {
         setCell(mcY3, 0, "Y3 - Effort Variance (%)", s.labelBold);
         setCell(mcY3, 1, "+/- 5.0%", s.textData);
         setFormulaCell(mcY3, 2, "AVERAGE(D" + excelStart + ":D" + excelEnd + ")", s.decimalData);
-        setFormulaCell(mcY3, 3, "STDEV.S(D" + excelStart + ":D" + excelEnd + ")", s.decimalData);
+        setFormulaCell(mcY3, 3, "STDEV(D" + excelStart + ":D" + excelEnd + ")", s.decimalData);
         setFormulaCell(mcY3, 4, "COUNTIFS(D" + excelStart + ":D" + excelEnd + ",\">=-5\",D" + excelStart + ":D" + excelEnd + ",\"<=5\")/" + QpmStatisticalEngine.MONTE_CARLO_TRIALS, s.percentData);
         setFormulaCell(mcY3, 5, "MIN(D" + excelStart + ":D" + excelEnd + ")", s.decimalData);
-        setFormulaCell(mcY3, 6, "PERCENTILE.INC(D" + excelStart + ":D" + excelEnd + ",0.05)", s.decimalData);
-        setFormulaCell(mcY3, 7, "PERCENTILE.INC(D" + excelStart + ":D" + excelEnd + ",0.5)", s.decimalData);
-        setFormulaCell(mcY3, 8, "PERCENTILE.INC(D" + excelStart + ":D" + excelEnd + ",0.95)", s.decimalData);
+        setFormulaCell(mcY3, 6, "PERCENTILE(D" + excelStart + ":D" + excelEnd + ",0.05)", s.decimalData);
+        setFormulaCell(mcY3, 7, "PERCENTILE(D" + excelStart + ":D" + excelEnd + ",0.5)", s.decimalData);
+        setFormulaCell(mcY3, 8, "PERCENTILE(D" + excelStart + ":D" + excelEnd + ",0.95)", s.decimalData);
         setFormulaCell(mcY3, 9, "MAX(D" + excelStart + ":D" + excelEnd + ")", s.decimalData);
         setFormulaCell(mcY3, 10, "IF(E15>=0.8,\"Low Risk\",IF(E15>=0.5,\"Moderate Risk\",\"High Risk\"))", s.statusFormula);
 

@@ -1,5 +1,6 @@
 package com.projectestimation.backend.psr.service;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,98 +45,34 @@ public class PsrScheduleDataService {
                                 )
                         );
 
-        /*
-         * ============================================================
-         * ACTIVITIES DURING THIS PSR PERIOD
-         * ============================================================
-         *
-         * The Project Schedule is the source of truth.
-         *
-         * Every activity whose schedule dates overlap this PSR period
-         * is included, regardless of status.
-         */
         List<PsrActivityDto> activitiesPerformed =
                 new ArrayList<>();
 
-        /*
-         * ============================================================
-         * NEXT 15 WORKING DAYS
-         * ============================================================
-         */
         List<PsrActivityDto> nextWeekPlannedActivities =
                 new ArrayList<>();
 
-        /*
-         * Calculate all PSR periods for the project.
-         */
         List<PsrPeriod> periods =
                 psrPeriodCalculator.calculatePeriods(
                         schedule.getProjectStartDate(),
                         schedule.getProjectEndDate()
                 );
 
-        /*
-         * Find the next PSR period.
-         */
         PsrPeriod nextPeriod = null;
 
         for (PsrPeriod candidate : periods) {
-
             if (candidate.version() == period.version() + 1) {
-
                 nextPeriod = candidate;
                 break;
             }
         }
 
-        /*
-         * ============================================================
-         * LOAD ALL BREAKDOWNS FOR THIS OPPORTUNITY
-         * ============================================================
-         *
-         * IMPORTANT:
-         *
-         * We do NOT access:
-         *
-         *     schedule.getTasks()
-         *         .getTaskBreakdowns()
-         *
-         * for PSR data.
-         *
-         * The breakdown repository already has a query which fetches
-         * every breakdown together with its parent task.
-         *
-         * This avoids fetching two Hibernate List collections together.
-         */
         List<ProjectScheduleTaskBreakdown> breakdowns =
                 projectScheduleTaskBreakdownRepository
-                        .findByOpportunityIdOrdered(
-                                opportunityId
-                        );
-        
+                        .findByOpportunityIdOrdered(opportunityId);
+
         projectScheduleTaskBreakdownRepository.flush();
 
-        System.out.println("PSR DATA opportunityId = " + opportunityId);
-        System.out.println("PSR DATA breakdown count = " + breakdowns.size());
-
         for (ProjectScheduleTaskBreakdown breakdown : breakdowns) {
-            System.out.println(
-                "PSR DATA -> breakdownId=" + breakdown.getId()
-                + ", taskId=" +
-                    (breakdown.getProjectScheduleTask() != null
-                        ? breakdown.getProjectScheduleTask().getId()
-                        : null)
-                + ", status=" + breakdown.getStatus()
-                + ", progress=" + breakdown.getProgress()
-            );
-        }
-        /*
-         * ============================================================
-         * PROCESS EVERY SCHEDULE BREAKDOWN
-         * ============================================================
-         */
-        for (ProjectScheduleTaskBreakdown breakdown :
-                breakdowns) {
 
             ProjectScheduleTask task =
                     breakdown.getProjectScheduleTask();
@@ -144,118 +81,50 @@ public class PsrScheduleDataService {
                 continue;
             }
 
-            /*
-             * If the breakdown has no status, expose it as Not Started.
-             */
-            /*
-             * Determine the PSR activity status from the current
-             * activity status and progress.
-             *
-             * Not Started / 0% = Pending
-             * In Progress / partial progress = In Progress
-             * Completed / 100% = Completed
-             */
-            Integer progress = breakdown.getProgress();
+            Integer actualProgress = breakdown.getProgress();
 
             String status;
 
             if ("Not Started".equalsIgnoreCase(breakdown.getStatus())
-                    || progress == null
-                    || progress == 0) {
+                    || actualProgress == null
+                    || actualProgress == 0) {
 
                 status = "Pending";
-                progress = 0;
+                actualProgress = 0;
 
             } else if ("Completed".equalsIgnoreCase(breakdown.getStatus())
                     || "Complete".equalsIgnoreCase(breakdown.getStatus())
                     || "Done".equalsIgnoreCase(breakdown.getStatus())
-                    || progress >= 100) {
+                    || actualProgress >= 100) {
 
                 status = "Completed";
-                progress = 100;
+                actualProgress = 100;
 
             } else {
-
                 status = "In Progress";
             }
 
-            /*
-             * Create the PSR activity from the actual schedule data.
-             */
-            PsrActivityDto activity =
-                    new PsrActivityDto(
-                            breakdown.getId(),
-                            task.getSequence(),
-                            task.getTaskName(),
-                            breakdown.getActivityName(),
-                            status,
-                            progress,
-                            breakdown.getDuration(),
-                            toString(
-                                    breakdown.getPlannedStartDate()
-                            ),
-                            toString(
-                                    breakdown.getPlannedEndDate()
-                            ),
-                            toString(
-                                    breakdown.getActualEndDate()
-                            )
-                    );
-            
-            System.out.println(
-            	    "PSR ACTIVITY -> breakdownId=" + breakdown.getId()
-            	    + ", activity=" + breakdown.getActivityName()
-            	    + ", status=" + breakdown.getStatus()
-            	    + ", progress=" + breakdown.getProgress()
-            	);
+            if (isActivityInPeriod(breakdown, period)) {
+                PsrActivityDto activity =
+                        buildPeriodActivity(breakdown, period, status);
 
-            /*
-             * ========================================================
-             * CURRENT PSR PERIOD
-             * ========================================================
-             *
-             * Include the activity when its schedule dates overlap
-             * the current PSR reporting period.
-             *
-             * Status does NOT determine inclusion.
-             */
-            if (isActivityInPeriod(
-                    breakdown,
-                    period
-            )) {
-
-                activitiesPerformed.add(
-                        activity
-                );
+                if (activity != null) {
+                    activitiesPerformed.add(activity);
+                }
             }
 
-            /*
-             * ========================================================
-             * NEXT PSR PERIOD
-             * ========================================================
-             *
-             * Include all activities belonging to the next
-             * 15-working-day reporting period.
-             *
-             * We do NOT require "Not Started".
-             */
             if (nextPeriod != null
-                    && isActivityInPeriod(
-                            breakdown,
-                            nextPeriod
-                    )) {
+                    && isActivityInPeriod(breakdown, nextPeriod)) {
 
-                nextWeekPlannedActivities.add(
-                        activity
-                );
+                PsrActivityDto activity =
+                        buildPeriodActivity(breakdown, nextPeriod, status);
+
+                if (activity != null) {
+                    nextWeekPlannedActivities.add(activity);
+                }
             }
         }
 
-        /*
-         * ============================================================
-         * RETURN PSR CONTENT
-         * ============================================================
-         */
         return new PsrContentDto(
                 activitiesPerformed,
                 nextWeekPlannedActivities,
@@ -268,22 +137,202 @@ public class PsrScheduleDataService {
         );
     }
 
-    /*
-     * ================================================================
-     * CHECK WHETHER ACTIVITY BELONGS TO A PSR PERIOD
-     * ================================================================
+    /**
+     * Builds the activity data for only the part of the activity
+     * that falls inside the supplied PSR period.
      *
-     * Planned dates are preferred because the Project Schedule is
-     * the source of truth.
+     * Duration and progress are allocated proportionally using
+     * working days. Cumulative rounding ensures that the allocated
+     * duration across all periods equals the original planned duration.
+     */
+    private PsrActivityDto buildPeriodActivity(
+            ProjectScheduleTaskBreakdown breakdown,
+            PsrPeriod period,
+            String status
+    ) {
+
+        if (breakdown == null || period == null) {
+            return null;
+        }
+
+        ProjectScheduleTask task =
+                breakdown.getProjectScheduleTask();
+
+        if (task == null) {
+            return null;
+        }
+
+        LocalDate activityStart = breakdown.getPlannedStartDate();
+        LocalDate activityEnd = breakdown.getPlannedEndDate();
+
+        /*
+         * Use actual dates only when planned dates are unavailable.
+         */
+        if (activityStart == null && activityEnd == null) {
+            activityStart = breakdown.getActualStartDate();
+            activityEnd = breakdown.getActualEndDate();
+        }
+
+        if (activityStart == null && activityEnd == null) {
+            return null;
+        }
+
+        if (activityStart == null) {
+            activityStart = activityEnd;
+        }
+
+        if (activityEnd == null) {
+            activityEnd = activityStart;
+        }
+
+        if (activityStart.isAfter(activityEnd)) {
+            return null;
+        }
+
+        LocalDate periodActivityStart =
+                activityStart.isAfter(period.startDate())
+                        ? activityStart
+                        : period.startDate();
+
+        LocalDate periodActivityEnd =
+                activityEnd.isBefore(period.endDate())
+                        ? activityEnd
+                        : period.endDate();
+
+        if (periodActivityStart.isAfter(periodActivityEnd)) {
+            return null;
+        }
+
+        int totalActivityWorkingDays =
+                countWorkingDays(activityStart, activityEnd);
+
+        if (totalActivityWorkingDays <= 0) {
+            return null;
+        }
+
+        Integer configuredDuration = breakdown.getDuration();
+
+        int totalDuration =
+                configuredDuration != null && configuredDuration > 0
+                        ? configuredDuration
+                        : totalActivityWorkingDays;
+
+        /*
+         * Count the working days before this PSR period.
+         */
+        LocalDate dayBeforePeriod = period.startDate().minusDays(1);
+
+        LocalDate endBeforePeriod =
+                dayBeforePeriod.isBefore(activityEnd)
+                        ? dayBeforePeriod
+                        : activityEnd;
+
+        int workingDaysBeforePeriod =
+                endBeforePeriod.isBefore(activityStart)
+                        ? 0
+                        : countWorkingDays(activityStart, endBeforePeriod);
+
+        /*
+         * Count the working days from the activity start through
+         * the end of the activity portion in this PSR period.
+         */
+        int workingDaysThroughPeriod =
+                countWorkingDays(activityStart, periodActivityEnd);
+
+        /*
+         * Allocate duration cumulatively. This avoids independent
+         * rounding in each PSR period.
+         */
+        int durationAllocatedBeforePeriod =
+                (int) Math.round(
+                        (double) totalDuration
+                                * workingDaysBeforePeriod
+                                / totalActivityWorkingDays
+                );
+
+        int durationAllocatedThroughPeriod =
+                (int) Math.round(
+                        (double) totalDuration
+                                * workingDaysThroughPeriod
+                                / totalActivityWorkingDays
+                );
+
+        int periodDuration =
+                durationAllocatedThroughPeriod
+                        - durationAllocatedBeforePeriod;
+
+        if (periodDuration <= 0) {
+            return null;
+        }
+
+        int periodProgress =
+                (int) Math.round(
+                        (double) periodDuration
+                                * 100
+                                / totalDuration
+                );
+
+        periodProgress = Math.min(periodProgress, 100);
+
+        return new PsrActivityDto(
+                breakdown.getId(),
+                task.getSequence(),
+                task.getTaskName(),
+                breakdown.getActivityName(),
+                status,
+                periodProgress,
+                periodDuration,
+                toString(periodActivityStart),
+                toString(periodActivityEnd),
+                toString(breakdown.getActualEndDate())
+        );
+    }
+
+    /**
+     * Counts working days inclusively, excluding Saturday and Sunday.
+     */
+    private int countWorkingDays(
+            LocalDate startDate,
+            LocalDate endDate
+    ) {
+
+        if (startDate == null
+                || endDate == null
+                || startDate.isAfter(endDate)) {
+            return 0;
+        }
+
+        int workingDays = 0;
+
+        LocalDate date = startDate;
+
+        while (!date.isAfter(endDate)) {
+
+            DayOfWeek dayOfWeek = date.getDayOfWeek();
+
+            if (dayOfWeek != DayOfWeek.SATURDAY
+                    && dayOfWeek != DayOfWeek.SUNDAY) {
+                workingDays++;
+            }
+
+            date = date.plusDays(1);
+        }
+
+        return workingDays;
+    }
+
+    /**
+     * Checks whether an activity overlaps a PSR period.
      *
-     * Actual dates are used only when planned dates are unavailable.
+     * Planned dates are preferred. Actual dates are used only when
+     * planned dates are unavailable.
      */
     private boolean isActivityInPeriod(
             ProjectScheduleTaskBreakdown breakdown,
             PsrPeriod period
     ) {
 
-        if (period == null) {
+        if (breakdown == null || period == null) {
             return false;
         }
 
@@ -299,11 +348,7 @@ public class PsrScheduleDataService {
         LocalDate actualEnd =
                 breakdown.getActualEndDate();
 
-        /*
-         * Use planned schedule dates whenever available.
-         */
         if (plannedStart != null || plannedEnd != null) {
-
             return datesOverlap(
                     plannedStart,
                     plannedEnd,
@@ -312,11 +357,7 @@ public class PsrScheduleDataService {
             );
         }
 
-        /*
-         * Fallback to actual dates.
-         */
         if (actualStart != null || actualEnd != null) {
-
             return datesOverlap(
                     actualStart,
                     actualEnd,
@@ -328,11 +369,6 @@ public class PsrScheduleDataService {
         return false;
     }
 
-    /*
-     * ================================================================
-     * DATE OVERLAP
-     * ================================================================
-     */
     private boolean datesOverlap(
             LocalDate activityStart,
             LocalDate activityEnd,
@@ -358,40 +394,15 @@ public class PsrScheduleDataService {
                 && !start.isAfter(periodEnd);
     }
 
-    /*
-     * ================================================================
-     * RISK STATUS
-     * ================================================================
-     *
-     * The fixed Risk Status table is already supplied by the
-     * Gemini prompt, so this remains null.
-     */
     private String getRiskStatus() {
         return null;
     }
 
-    /*
-     * ================================================================
-     * DATE → STRING
-     * ================================================================
-     */
-    private String toString(
-            LocalDate date
-    ) {
-
-        return date != null
-                ? date.toString()
-                : null;
+    private String toString(LocalDate date) {
+        return date != null ? date.toString() : null;
     }
 
-    /*
-     * ================================================================
-     * SCHEDULE ACCESS FOR PSR
-     * ================================================================
-     */
-    public ProjectSchedule getScheduleForPsr(
-            Long opportunityId
-    ) {
+    public ProjectSchedule getScheduleForPsr(Long opportunityId) {
 
         return projectScheduleRepository
                 .findByOpportunityIdWithTasks(opportunityId)

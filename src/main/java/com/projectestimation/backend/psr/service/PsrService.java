@@ -29,7 +29,8 @@ import com.projectestimation.backend.psr.repository.ProjectStatusReportRepositor
 @Service
 public class PsrService {
 
-    private static final Logger log = LoggerFactory.getLogger(PsrService.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(PsrService.class);
 
     private final ProjectStatusReportRepository projectStatusReportRepository;
     private final PsrScheduleDataService psrScheduleDataService;
@@ -70,30 +71,21 @@ public class PsrService {
      * ================================================================
      * GENERATE ALL PSRs
      * ================================================================
-     *
-     * Used when PSRs need to be generated for the complete schedule.
-     *
-     * If a PSR already exists for a period, the SAME database record
-     * is updated instead of creating another PSR.
      */
     @Transactional
-    public List<PsrResponse> generateAllPsrs(
-            Long opportunityId
-    ) {
+    public List<PsrResponse> generateAllPsrs(Long opportunityId) {
 
         Opportunity opportunity =
                 opportunityRepository
                         .findByIdForPsrSynchronization(opportunityId)
                         .orElseThrow(() ->
                                 new IllegalStateException(
-                                        "Opportunity not found: "
-                                                + opportunityId
+                                        "Opportunity not found: " + opportunityId
                                 )
                         );
 
         var schedule =
-                psrScheduleDataService
-                        .getScheduleForPsr(opportunityId);
+                psrScheduleDataService.getScheduleForPsr(opportunityId);
 
         List<PsrPeriod> periods =
                 psrPeriodCalculator.calculatePeriods(
@@ -102,17 +94,14 @@ public class PsrService {
                 );
 
         if (periods.isEmpty()) {
-
             throw new IllegalStateException(
                     "Project schedule does not contain any working days"
             );
         }
 
-        List<PsrResponse> responses =
-                new ArrayList<>();
+        List<PsrResponse> responses = new ArrayList<>();
 
         for (PsrPeriod period : periods) {
-
             responses.add(
                     generateOrUpdatePsr(
                             opportunity,
@@ -130,13 +119,11 @@ public class PsrService {
      * SYNCHRONIZE PSRs AFTER PROJECT SCHEDULE SAVE
      * ================================================================
      *
-     * The Project Schedule is the source of truth.
+     * When an activity's planned duration or dates change, the
+     * affected PSR and all subsequent PSRs are regenerated.
      *
-     * Only affected periods are regenerated.
-     *
-     * Existing PSRs are updated IN PLACE.
-     *
-     * Missing PSRs are created.
+     * Existing PSR records are updated in place.
+     * Missing PSR records are created.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<PsrResponse> synchronizePsrs(
@@ -149,14 +136,12 @@ public class PsrService {
                         .findByIdForPsrSynchronization(opportunityId)
                         .orElseThrow(() ->
                                 new IllegalStateException(
-                                        "Opportunity not found: "
-                                                + opportunityId
+                                        "Opportunity not found: " + opportunityId
                                 )
                         );
 
         var schedule =
-                psrScheduleDataService
-                        .getScheduleForPsr(opportunityId);
+                psrScheduleDataService.getScheduleForPsr(opportunityId);
 
         List<PsrPeriod> periods =
                 psrPeriodCalculator.calculatePeriods(
@@ -165,26 +150,21 @@ public class PsrService {
                 );
 
         if (periods.isEmpty()) {
-
             throw new IllegalStateException(
                     "Project schedule does not contain any working days"
             );
         }
 
-        /*
-         * If this is the first PSR synchronization,
-         * generate ALL PSRs for the complete schedule.
-         */
         List<ProjectStatusReport> existingReports =
                 projectStatusReportRepository
-                        .findByOpportunityIdOrderByVersionAsc(
-                                opportunityId
-                        );
+                        .findByOpportunityIdOrderByVersionAsc(opportunityId);
 
+        /*
+         * First synchronization: generate every PSR period.
+         */
         if (existingReports.isEmpty()) {
 
-            List<PsrResponse> responses =
-                    new ArrayList<>();
+            List<PsrResponse> responses = new ArrayList<>();
 
             for (PsrPeriod period : periods) {
                 try {
@@ -196,29 +176,44 @@ public class PsrService {
                             )
                     );
                 } catch (Exception ex) {
-                    log.error("Failed generating initial PSR for period {}: {}", period.version(), ex.getMessage());
+                    log.error(
+                            "Failed generating initial PSR for period {}: {}",
+                            period.version(),
+                            ex.getMessage(),
+                            ex
+                    );
                 }
             }
 
             return responses;
         }
 
-        List<PsrResponse> responses =
-                new ArrayList<>();
+        List<PsrResponse> responses = new ArrayList<>();
 
         /*
-         * ============================================================
-         * UPDATE EXISTING AFFECTED PSRs
-         * ============================================================
+         * Find the earliest affected PSR version.
+         *
+         * All periods from this version onward are regenerated because
+         * changes to activity dates or duration can affect subsequent
+         * reporting periods as well.
          */
-        if (affectedVersions != null
-                && !affectedVersions.isEmpty()) {
+        Integer earliestAffectedVersion = null;
+
+        if (affectedVersions != null && !affectedVersions.isEmpty()) {
+            earliestAffectedVersion = affectedVersions.stream()
+                    .filter(version -> version != null && version > 0)
+                    .min(Integer::compareTo)
+                    .orElse(null);
+        }
+
+        /*
+         * Update existing PSRs from the earliest affected period onward.
+         */
+        if (earliestAffectedVersion != null) {
 
             for (PsrPeriod period : periods) {
 
-                if (affectedVersions.contains(
-                        period.version()
-                )) {
+                if (period.version() >= earliestAffectedVersion) {
                     try {
                         responses.add(
                                 generateOrUpdatePsr(
@@ -228,31 +223,31 @@ public class PsrService {
                                 )
                         );
                     } catch (Exception ex) {
-                        log.error("Failed updating affected PSR for period {}: {}", period.version(), ex.getMessage());
+                        log.error(
+                                "Failed updating PSR for period {}: {}",
+                                period.version(),
+                                ex.getMessage(),
+                                ex
+                        );
                     }
                 }
             }
         }
 
         /*
-         * ============================================================
-         * CREATE MISSING PSRs
-         * ============================================================
+         * Create missing PSRs.
          *
-         * This is important when the schedule becomes longer and
-         * therefore creates additional reporting periods.
+         * This also handles a schedule that has become longer and
+         * therefore requires additional reporting periods.
          */
         for (PsrPeriod period : periods) {
 
             boolean exists =
-                    existingReports
-                            .stream()
+                    existingReports.stream()
                             .anyMatch(report ->
                                     report.getVersion() != null
                                             && report.getVersion()
-                                                    .equals(
-                                                            period.version()
-                                                    )
+                                                    .equals(period.version())
                             );
 
             if (!exists) {
@@ -265,7 +260,12 @@ public class PsrService {
                             )
                     );
                 } catch (Exception ex) {
-                    log.error("Failed creating missing PSR for period {}: {}", period.version(), ex.getMessage());
+                    log.error(
+                            "Failed creating missing PSR for period {}: {}",
+                            period.version(),
+                            ex.getMessage(),
+                            ex
+                    );
                 }
             }
         }
@@ -278,19 +278,11 @@ public class PsrService {
      * GENERATE OR UPDATE ONE PSR
      * ================================================================
      *
-     * CRITICAL:
-     *
-     * PSR identity is:
+     * PSR identity:
      *
      *     opportunityId + version
      *
-     * If the PSR already exists, we reuse the SAME entity.
-     *
-     * Therefore:
-     *
-     *     existing ID 46 → remains ID 46
-     *
-     * We only replace its content.
+     * Existing PSR entity is reused and updated.
      */
     private PsrResponse generateOrUpdatePsr(
             Opportunity opportunity,
@@ -306,32 +298,16 @@ public class PsrService {
                         )
                         .orElse(null);
 
-        boolean isNew =
-                report == null;
+        boolean isNew = report == null;
 
-        /*
-         * ============================================================
-         * CREATE ONLY WHEN THIS PERIOD DOES NOT EXIST
-         * ============================================================
-         */
         if (isNew) {
-
-            report =
-                    new ProjectStatusReport();
-
-            report.setOpportunity(
-                    opportunity
-            );
-
-            report.setVersion(
-                    period.version()
-            );
+            report = new ProjectStatusReport();
+            report.setOpportunity(opportunity);
+            report.setVersion(period.version());
         }
 
         /*
-         * ============================================================
-         * BUILD CONTENT FROM CURRENT PROJECT SCHEDULE
-         * ============================================================
+         * Build content from the current project schedule.
          */
         PsrContentDto content =
                 psrScheduleDataService.buildPsrContent(
@@ -340,14 +316,7 @@ public class PsrService {
                 );
 
         /*
-         * ============================================================
-         * GENERATE NEW MARKDOWN
-         * ============================================================
-         *
-         * Gemini receives the CURRENT schedule data.
-         *
-         * This replaces the old markdown when updating an existing
-         * PSR.
+         * Generate Markdown using the current schedule data.
          */
         AiPsrResult aiResult =
                 geminiPsrOrchestrator.generate(
@@ -356,20 +325,12 @@ public class PsrService {
                         period.version()
                 );
 
-        String markdown =
-                aiResult.markdownContent();
+        String markdown = aiResult.markdownContent();
 
         /*
-         * ============================================================
-         * REGENERATE DOCX
-         * ============================================================
-         *
-         * Same PSR period → same base filename.
-         *
-         * The existing DOCX is replaced.
+         * Regenerate the DOCX.
          */
-        String baseFileName =
-                buildFileName(period);
+        String baseFileName = buildFileName(period);
 
         PsrDocxConverter.ConversionResult conversion =
                 psrDocxConverter.convertMarkdownToDocx(
@@ -379,23 +340,30 @@ public class PsrService {
                 );
 
         /*
-         * Parse the physical generated DOCX to obtain authoritative, clean Markdown
-         * without any Pandoc formatting artifacts ({width=...}, <br> tags).
+         * Parse the generated DOCX to obtain clean Markdown.
          */
         String finalMarkdown = markdown;
+
         try {
-            PsrDocxParser.ParsedPsrData parsed = psrDocxParser.parse(conversion.docxBytes());
-            if (parsed != null && parsed.reconstructedMarkdown() != null && !parsed.reconstructedMarkdown().isBlank()) {
+            PsrDocxParser.ParsedPsrData parsed =
+                    psrDocxParser.parse(conversion.docxBytes());
+
+            if (parsed != null
+                    && parsed.reconstructedMarkdown() != null
+                    && !parsed.reconstructedMarkdown().isBlank()) {
+
                 finalMarkdown = parsed.reconstructedMarkdown();
             }
+
         } catch (Exception ex) {
-            log.warn("Failed parsing freshly generated PSR DOCX for clean markdown: {}", ex.getMessage());
+            log.warn(
+                    "Failed parsing freshly generated PSR DOCX: {}",
+                    ex.getMessage()
+            );
         }
 
         /*
-         * ============================================================
-         * UPDATE THE EXISTING PSR ENTITY
-         * ============================================================
+         * Update the existing PSR entity.
          */
         applyReportData(
                 report,
@@ -405,38 +373,35 @@ public class PsrService {
                 conversion
         );
 
-        /*
-         * Report date represents when this PSR was generated/refreshed.
-         */
-        report.setReportDate(
-                LocalDate.now()
-        );
-
-        report.setGeneratedAt(
-                LocalDateTime.now()
-        );
+        report.setReportDate(LocalDate.now());
+        report.setGeneratedAt(LocalDateTime.now());
 
         try {
             String relPath = conversion.generatedDocPath();
+
             report.setFilePath(relPath);
-            report.setFileHash(documentStorageService.getFileChecksum(opportunityId, relPath));
-            report.setFileLastModified(documentStorageService.getLastModified(opportunityId, relPath));
+            report.setFileHash(
+                    documentStorageService.getFileChecksum(
+                            opportunityId,
+                            relPath
+                    )
+            );
+            report.setFileLastModified(
+                    documentStorageService.getLastModified(
+                            opportunityId,
+                            relPath
+                    )
+            );
+
         } catch (Exception ex) {
-            log.warn("Failed recording physical PSR file hash/timestamp: {}", ex.getMessage());
+            log.warn(
+                    "Failed recording physical PSR file hash/timestamp: {}",
+                    ex.getMessage()
+            );
         }
 
-        /*
-         * ============================================================
-         * SAVE
-         * ============================================================
-         *
-         * Existing entity → UPDATE
-         * New entity      → INSERT
-         */
         ProjectStatusReport savedReport =
-                projectStatusReportRepository.save(
-                        report
-                );
+                projectStatusReportRepository.save(report);
 
         if (documentSyncService != null) {
             try {
@@ -444,22 +409,28 @@ public class PsrService {
                         DocumentChangeEvent.of(
                                 opportunityId,
                                 "PSR",
-                                savedReport.getFilePath() != null ? savedReport.getFilePath() : "Quality/PSR/" + savedReport.getFileName(),
+                                savedReport.getFilePath() != null
+                                        ? savedReport.getFilePath()
+                                        : "Quality/PSR/" + savedReport.getFileName(),
                                 isNew ? "CREATED" : "UPDATED",
                                 savedReport.getFileHash(),
-                                "PSR document " + (isNew ? "generated" : "updated") + " on disk"
+                                "PSR document "
+                                        + (isNew ? "generated" : "updated")
+                                        + " on disk"
                         )
                 );
+
             } catch (Exception ex) {
-                log.warn("Failed publishing PSR change event: {}", ex.getMessage());
+                log.warn(
+                        "Failed publishing PSR change event: {}",
+                        ex.getMessage()
+                );
             }
         }
 
         return toResponse(
                 savedReport,
-                isNew
-                        ? "GENERATED"
-                        : "UPDATED"
+                isNew ? "GENERATED" : "UPDATED"
         );
     }
 
@@ -477,7 +448,6 @@ public class PsrService {
     ) {
 
         try {
-
             report.setActivitiesPerformed(
                     objectMapper.writeValueAsString(
                             content.getActivitiesPerformed()
@@ -491,7 +461,6 @@ public class PsrService {
             );
 
         } catch (Exception ex) {
-
             throw new IllegalStateException(
                     "Failed to store PSR activity data",
                     ex
@@ -499,40 +468,20 @@ public class PsrService {
         }
 
         /*
-         * Do NOT set:
+         * Do not set legacy fields:
          *
          * - startBreakdownId
          * - associatedBreakdownIds
-         *
-         * Those are legacy fields and are no longer used for PSR
-         * generation or identity.
          */
 
-        report.setFileName(
-                baseFileName + ".docx"
-        );
+        report.setFileName(baseFileName + ".docx");
 
-        report.setFileLocation(
-                conversion.generatedDocPath()
-        );
+        report.setFileLocation(conversion.generatedDocPath());
+        report.setFilePath(conversion.generatedDocPath());
 
-        report.setFilePath(
-                conversion.generatedDocPath()
-        );
+        report.setMarkdownContent(markdown);
 
-        /*
-         * THIS IS THE IMPORTANT UPDATE:
-         *
-         * Existing markdownContent is replaced by the newly generated
-         * Markdown.
-         */
-        report.setMarkdownContent(
-                markdown
-        );
-
-        report.setRiskStatus(
-                content.getRiskStatus()
-        );
+        report.setRiskStatus(content.getRiskStatus());
 
         report.setTrainingOfProjectTeamMembers(
                 content.getTrainingOfProjectTeamMembers()
@@ -548,12 +497,8 @@ public class PsrService {
      * FILE NAME
      * ================================================================
      */
-    private String buildFileName(
-            PsrPeriod period
-    ) {
-
-        return "PSR_"
-                + period.endDate();
+    private String buildFileName(PsrPeriod period) {
+        return "PSR_" + period.endDate();
     }
 
     /*
@@ -578,85 +523,183 @@ public class PsrService {
 
     @Transactional
     public List<PsrResponse> getPsrs(Long opportunityId) {
-        List<ProjectStatusReport> reports = projectStatusReportRepository.findByOpportunityId(opportunityId);
+
+        List<ProjectStatusReport> reports =
+                projectStatusReportRepository.findByOpportunityId(opportunityId);
+
         for (ProjectStatusReport report : reports) {
             syncPsrFromPhysicalFileIfModified(report);
         }
+
         return reports.stream()
-                .map(r -> toResponse(r, "RETRIEVED"))
+                .map(report -> toResponse(report, "RETRIEVED"))
                 .toList();
     }
 
     @Transactional
-    public void syncPsrFromPhysicalFileIfModified(ProjectStatusReport psr) {
-        if (psr == null || psr.getId() == null || psr.getOpportunity() == null) {
+    public void syncPsrFromPhysicalFileIfModified(
+            ProjectStatusReport psr
+    ) {
+
+        if (psr == null
+                || psr.getId() == null
+                || psr.getOpportunity() == null) {
             return;
         }
 
         Long opportunityId = psr.getOpportunity().getId();
+
         String relPath = psr.getFilePath();
+
         if (relPath == null || relPath.isBlank()) {
             relPath = psr.getFileLocation();
         }
+
         if (relPath == null || relPath.isBlank()) {
             relPath = "Quality/PSR/" + psr.getFileName();
         }
 
         try {
             if (documentStorageService.exists(opportunityId, relPath)) {
-                String currentHash = documentStorageService.getFileChecksum(opportunityId, relPath);
-                boolean hashChanged = psr.getFileHash() == null || !psr.getFileHash().equals(currentHash);
-                boolean needsHealing = psr.getMarkdownContent() == null
-                        || psr.getMarkdownContent().contains("{width=")
-                        || psr.getMarkdownContent().contains("<br>");
+
+                String currentHash =
+                        documentStorageService.getFileChecksum(
+                                opportunityId,
+                                relPath
+                        );
+
+                boolean hashChanged =
+                        psr.getFileHash() == null
+                                || !psr.getFileHash().equals(currentHash);
+
+                boolean needsHealing =
+                        psr.getMarkdownContent() == null
+                                || psr.getMarkdownContent().contains("{width=")
+                                || psr.getMarkdownContent().contains("<br>");
 
                 if (hashChanged || needsHealing) {
-                    log.info("Detected physical PSR DOCX update (hashChanged={}, needsHealing={}) for opp: {}, psr: {}, syncing from file",
-                            hashChanged, needsHealing, opportunityId, psr.getId());
-                    byte[] docxBytes = documentStorageService.readFile(opportunityId, relPath);
-                    PsrDocxParser.ParsedPsrData parsed = psrDocxParser.parse(docxBytes);
+
+                    log.info(
+                            "Detected physical PSR DOCX update "
+                                    + "(hashChanged={}, needsHealing={}) "
+                                    + "for opp: {}, psr: {}, syncing from file",
+                            hashChanged,
+                            needsHealing,
+                            opportunityId,
+                            psr.getId()
+                    );
+
+                    byte[] docxBytes =
+                            documentStorageService.readFile(
+                                    opportunityId,
+                                    relPath
+                            );
+
+                    PsrDocxParser.ParsedPsrData parsed =
+                            psrDocxParser.parse(docxBytes);
+
                     if (parsed != null) {
-                        if (parsed.activitiesPerformed() != null && !parsed.activitiesPerformed().isEmpty()) {
-                            psr.setActivitiesPerformed(objectMapper.writeValueAsString(parsed.activitiesPerformed()));
+
+                        if (parsed.activitiesPerformed() != null
+                                && !parsed.activitiesPerformed().isEmpty()) {
+
+                            psr.setActivitiesPerformed(
+                                    objectMapper.writeValueAsString(
+                                            parsed.activitiesPerformed()
+                                    )
+                            );
                         }
-                        if (parsed.nextWeekPlannedActivities() != null && !parsed.nextWeekPlannedActivities().isEmpty()) {
-                            psr.setNextWeekPlannedActivities(objectMapper.writeValueAsString(parsed.nextWeekPlannedActivities()));
+
+                        if (parsed.nextWeekPlannedActivities() != null
+                                && !parsed.nextWeekPlannedActivities().isEmpty()) {
+
+                            psr.setNextWeekPlannedActivities(
+                                    objectMapper.writeValueAsString(
+                                            parsed.nextWeekPlannedActivities()
+                                    )
+                            );
                         }
-                        if (parsed.riskStatus() != null && !parsed.riskStatus().isBlank()) {
+
+                        if (parsed.riskStatus() != null
+                                && !parsed.riskStatus().isBlank()) {
                             psr.setRiskStatus(parsed.riskStatus());
                         }
+
                         if (parsed.reportDate() != null) {
                             psr.setReportDate(parsed.reportDate());
                         }
 
-                        // Always set markdown content directly from parsed physical DOCX
-                        if (parsed.reconstructedMarkdown() != null && !parsed.reconstructedMarkdown().isBlank()) {
-                            psr.setMarkdownContent(parsed.reconstructedMarkdown());
+                        if (parsed.reconstructedMarkdown() != null
+                                && !parsed.reconstructedMarkdown().isBlank()) {
+
+                            psr.setMarkdownContent(
+                                    parsed.reconstructedMarkdown()
+                            );
                         }
                     }
 
                     psr.setFilePath(relPath);
                     psr.setFileLocation(relPath);
                     psr.setFileHash(currentHash);
-                    psr.setFileLastModified(documentStorageService.getLastModified(opportunityId, relPath));
+
+                    psr.setFileLastModified(
+                            documentStorageService.getLastModified(
+                                    opportunityId,
+                                    relPath
+                            )
+                    );
+
                     projectStatusReportRepository.save(psr);
 
-                    // If an obsolete companion .md exists on disk from earlier versions, clean it up
+                    /*
+                     * If an obsolete companion Markdown file exists,
+                     * refresh it from the physical DOCX content.
+                     */
                     try {
-                        String baseName = psr.getFileName() != null && psr.getFileName().endsWith(".docx")
-                                ? psr.getFileName().substring(0, psr.getFileName().length() - 5)
-                                : "PSR_" + (psr.getVersion() != null ? psr.getVersion() : "1");
+                        String baseName =
+                                psr.getFileName() != null
+                                        && psr.getFileName().endsWith(".docx")
+                                        ? psr.getFileName().substring(
+                                                0,
+                                                psr.getFileName().length() - 5
+                                        )
+                                        : "PSR_" + (
+                                                psr.getVersion() != null
+                                                        ? psr.getVersion()
+                                                        : "1"
+                                        );
+
                         String mdFileName = baseName + ".md";
                         String mdRelPath = "Quality/PSR/" + mdFileName;
-                        if (documentStorageService.exists(opportunityId, mdRelPath)) {
-                            byte[] mdBytes = (parsed != null && parsed.reconstructedMarkdown() != null)
-                                    ? parsed.reconstructedMarkdown().getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                                    : new byte[0];
-                            documentStorageService.saveFile(opportunityId, "Quality/PSR", mdFileName, mdBytes);
-                        }
-                    } catch (Exception ignored) {}
 
-                    // Broadcast event if hash changed externally
+                        if (documentStorageService.exists(
+                                opportunityId,
+                                mdRelPath
+                        )) {
+
+                            byte[] mdBytes =
+                                    (parsed != null
+                                            && parsed.reconstructedMarkdown() != null)
+                                            ? parsed.reconstructedMarkdown().getBytes(
+                                                    java.nio.charset.StandardCharsets.UTF_8
+                                            )
+                                            : new byte[0];
+
+                            documentStorageService.saveFile(
+                                    opportunityId,
+                                    "Quality/PSR",
+                                    mdFileName,
+                                    mdBytes
+                            );
+                        }
+
+                    } catch (Exception ignored) {
+                        // Companion Markdown refresh is best-effort.
+                    }
+
+                    /*
+                     * Broadcast event if the physical DOCX changed externally.
+                     */
                     if (hashChanged && documentSyncService != null) {
                         try {
                             documentSyncService.publishEvent(
@@ -669,54 +712,93 @@ public class PsrService {
                                             "PSR document updated on disk"
                                     )
                             );
+
                         } catch (Exception ex) {
-                            log.warn("Failed publishing PSR change event: {}", ex.getMessage());
+                            log.warn(
+                                    "Failed publishing PSR change event: {}",
+                                    ex.getMessage()
+                            );
                         }
                     }
                 }
             }
+
         } catch (Exception ex) {
-            log.warn("Failed syncing PSR from physical file for psr {}: {}", psr.getId(), ex.getMessage());
+            log.warn(
+                    "Failed syncing PSR from physical file for psr {}: {}",
+                    psr.getId(),
+                    ex.getMessage()
+            );
         }
     }
 
     @Transactional
     public PsrResponse generateOrUpdateInitialPsr(Long opportunityId) {
-        Opportunity opportunity = opportunityRepository
-                .findByIdForPsrSynchronization(opportunityId)
-                .orElse(null);
-        if (opportunity == null) return null;
 
-        var schedule = psrScheduleDataService.getScheduleForPsr(opportunityId);
-        if (schedule == null || schedule.getProjectStartDate() == null || schedule.getProjectEndDate() == null) {
+        Opportunity opportunity =
+                opportunityRepository
+                        .findByIdForPsrSynchronization(opportunityId)
+                        .orElse(null);
+
+        if (opportunity == null) {
             return null;
         }
 
-        List<PsrPeriod> periods = psrPeriodCalculator.calculatePeriods(
-                schedule.getProjectStartDate(),
-                schedule.getProjectEndDate()
-        );
+        var schedule =
+                psrScheduleDataService.getScheduleForPsr(opportunityId);
+
+        if (schedule == null
+                || schedule.getProjectStartDate() == null
+                || schedule.getProjectEndDate() == null) {
+            return null;
+        }
+
+        List<PsrPeriod> periods =
+                psrPeriodCalculator.calculatePeriods(
+                        schedule.getProjectStartDate(),
+                        schedule.getProjectEndDate()
+                );
 
         if (periods.isEmpty()) {
             return null;
         }
 
-        PsrPeriod targetPeriod = psrPeriodCalculator.findPeriodForDate(periods, LocalDate.now());
+        PsrPeriod targetPeriod =
+                psrPeriodCalculator.findPeriodForDate(
+                        periods,
+                        LocalDate.now()
+                );
+
         if (targetPeriod == null) {
             targetPeriod = periods.get(0);
         }
 
-        return generateOrUpdatePsr(opportunity, opportunityId, targetPeriod);
+        return generateOrUpdatePsr(
+                opportunity,
+                opportunityId,
+                targetPeriod
+        );
     }
 
     @Transactional
-    public byte[] downloadPsr(Long opportunityId, Long psrId) throws java.io.IOException {
-        ProjectStatusReport report = projectStatusReportRepository.findById(psrId)
-                .orElseThrow(() -> new IllegalStateException("PSR not found: " + psrId));
+    public byte[] downloadPsr(
+            Long opportunityId,
+            Long psrId
+    ) throws java.io.IOException {
+
+        ProjectStatusReport report =
+                projectStatusReportRepository
+                        .findById(psrId)
+                        .orElseThrow(() ->
+                                new IllegalStateException(
+                                        "PSR not found: " + psrId
+                                )
+                        );
 
         syncPsrFromPhysicalFileIfModified(report);
 
         String relPath = report.getFileLocation();
+
         if (relPath == null || relPath.isBlank()) {
             relPath = "Quality/PSR/" + report.getFileName();
         }
@@ -725,12 +807,16 @@ public class PsrService {
             return documentStorageService.readFile(opportunityId, relPath);
         }
 
-        throw new java.io.FileNotFoundException("Physical PSR document not found: " + relPath);
+        throw new java.io.FileNotFoundException(
+                "Physical PSR document not found: " + relPath
+        );
     }
 
     @Transactional(readOnly = true)
     public String getPsrFileName(Long psrId) {
-        return projectStatusReportRepository.findById(psrId)
+
+        return projectStatusReportRepository
+                .findById(psrId)
                 .map(ProjectStatusReport::getFileName)
                 .orElse("Project_Status_Report.docx");
     }
