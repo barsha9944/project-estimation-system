@@ -145,148 +145,181 @@ public class PsrScheduleDataService {
      * working days. Cumulative rounding ensures that the allocated
      * duration across all periods equals the original planned duration.
      */
-    private PsrActivityDto buildPeriodActivity(
-            ProjectScheduleTaskBreakdown breakdown,
-            PsrPeriod period,
-            String status
-    ) {
+    
+private PsrActivityDto buildPeriodActivity(
+        ProjectScheduleTaskBreakdown breakdown,
+        PsrPeriod period,
+        String currentStatus
+) {
 
-        if (breakdown == null || period == null) {
-            return null;
-        }
+    if (breakdown == null || period == null) {
+        return null;
+    }
 
-        ProjectScheduleTask task =
-                breakdown.getProjectScheduleTask();
+    ProjectScheduleTask task = breakdown.getProjectScheduleTask();
 
-        if (task == null) {
-            return null;
-        }
+    if (task == null) {
+        return null;
+    }
 
-        LocalDate activityStart = breakdown.getPlannedStartDate();
-        LocalDate activityEnd = breakdown.getPlannedEndDate();
+    LocalDate activityStart = breakdown.getPlannedStartDate();
+    LocalDate activityEnd = breakdown.getPlannedEndDate();
 
-        /*
-         * Use actual dates only when planned dates are unavailable.
-         */
-        if (activityStart == null && activityEnd == null) {
-            activityStart = breakdown.getActualStartDate();
-            activityEnd = breakdown.getActualEndDate();
-        }
+    if (activityStart == null && activityEnd == null) {
+        activityStart = breakdown.getActualStartDate();
+        activityEnd = breakdown.getActualEndDate();
+    }
 
-        if (activityStart == null && activityEnd == null) {
-            return null;
-        }
+    if (activityStart == null && activityEnd == null) {
+        return null;
+    }
 
-        if (activityStart == null) {
-            activityStart = activityEnd;
-        }
+    if (activityStart == null) {
+        activityStart = activityEnd;
+    }
 
-        if (activityEnd == null) {
-            activityEnd = activityStart;
-        }
+    if (activityEnd == null) {
+        activityEnd = activityStart;
+    }
 
-        if (activityStart.isAfter(activityEnd)) {
-            return null;
-        }
+    if (activityStart.isAfter(activityEnd)) {
+        return null;
+    }
 
-        LocalDate periodActivityStart =
-                activityStart.isAfter(period.startDate())
-                        ? activityStart
-                        : period.startDate();
+    LocalDate periodActivityStart =
+            activityStart.isAfter(period.startDate())
+                    ? activityStart
+                    : period.startDate();
 
-        LocalDate periodActivityEnd =
-                activityEnd.isBefore(period.endDate())
-                        ? activityEnd
-                        : period.endDate();
+    LocalDate periodActivityEnd =
+            activityEnd.isBefore(period.endDate())
+                    ? activityEnd
+                    : period.endDate();
 
-        if (periodActivityStart.isAfter(periodActivityEnd)) {
-            return null;
-        }
+    if (periodActivityStart.isAfter(periodActivityEnd)) {
+        return null;
+    }
 
-        int totalActivityWorkingDays =
-                countWorkingDays(activityStart, activityEnd);
+    int totalActivityWorkingDays =
+            countWorkingDays(activityStart, activityEnd);
 
-        if (totalActivityWorkingDays <= 0) {
-            return null;
-        }
+    if (totalActivityWorkingDays <= 0) {
+        return null;
+    }
 
-        Integer configuredDuration = breakdown.getDuration();
+    Integer configuredDuration = breakdown.getDuration();
 
-        int totalDuration =
-                configuredDuration != null && configuredDuration > 0
-                        ? configuredDuration
-                        : totalActivityWorkingDays;
+    int totalDuration =
+            configuredDuration != null && configuredDuration > 0
+                    ? configuredDuration
+                    : totalActivityWorkingDays;
 
-        /*
-         * Count the working days before this PSR period.
-         */
-        LocalDate dayBeforePeriod = period.startDate().minusDays(1);
+    // Working days completed before this reporting period.
+    LocalDate dayBeforePeriod = period.startDate().minusDays(1);
 
-        LocalDate endBeforePeriod =
-                dayBeforePeriod.isBefore(activityEnd)
-                        ? dayBeforePeriod
-                        : activityEnd;
+    LocalDate endBeforePeriod =
+            dayBeforePeriod.isBefore(activityEnd)
+                    ? dayBeforePeriod
+                    : activityEnd;
 
-        int workingDaysBeforePeriod =
-                endBeforePeriod.isBefore(activityStart)
-                        ? 0
-                        : countWorkingDays(activityStart, endBeforePeriod);
+    int workingDaysBeforePeriod =
+            endBeforePeriod.isBefore(activityStart)
+                    ? 0
+                    : countWorkingDays(activityStart, endBeforePeriod);
 
-        /*
-         * Count the working days from the activity start through
-         * the end of the activity portion in this PSR period.
-         */
-        int workingDaysThroughPeriod =
-                countWorkingDays(activityStart, periodActivityEnd);
+    // Working days elapsed from activity start through this period.
+    int workingDaysThroughPeriod =
+            countWorkingDays(activityStart, periodActivityEnd);
 
-        /*
-         * Allocate duration cumulatively. This avoids independent
-         * rounding in each PSR period.
-         */
-        int durationAllocatedBeforePeriod =
+    int durationAllocatedBeforePeriod =
+            (int) Math.round(
+                    (double) totalDuration
+                            * workingDaysBeforePeriod
+                            / totalActivityWorkingDays
+            );
+
+    int durationAllocatedThroughPeriod =
+            (int) Math.round(
+                    (double) totalDuration
+                            * workingDaysThroughPeriod
+                            / totalActivityWorkingDays
+            );
+
+    int periodDuration =
+            durationAllocatedThroughPeriod
+                    - durationAllocatedBeforePeriod;
+
+    if (periodDuration <= 0) {
+        return null;
+    }
+
+    LocalDate actualFinishDate = breakdown.getActualEndDate();
+
+    /*
+     * Determine completion as of the end of THIS PSR period.
+     * A completion recorded in a future period must not make
+     * an earlier PSR appear completed.
+     */
+    boolean completedByPeriodEnd =
+            actualFinishDate != null
+                    && !actualFinishDate.isAfter(period.endDate());
+
+    String periodStatus;
+    int periodProgress;
+
+    if (completedByPeriodEnd) {
+
+        periodStatus = "Completed";
+        periodProgress = 100;
+
+    } else if (actualFinishDate != null
+            && actualFinishDate.isAfter(period.endDate())) {
+
+        periodStatus = "In Progress";
+
+        periodProgress =
                 (int) Math.round(
-                        (double) totalDuration
-                                * workingDaysBeforePeriod
-                                / totalActivityWorkingDays
+                        (double) durationAllocatedThroughPeriod
+                                * 100
+                                / totalDuration
                 );
 
-        int durationAllocatedThroughPeriod =
-                (int) Math.round(
-                        (double) totalDuration
-                                * workingDaysThroughPeriod
-                                / totalActivityWorkingDays
-                );
+    } else {
 
-        int periodDuration =
-                durationAllocatedThroughPeriod
-                        - durationAllocatedBeforePeriod;
+        periodStatus = currentStatus;
 
-        if (periodDuration <= 0) {
-            return null;
-        }
-
-        int periodProgress =
+        periodProgress =
                 (int) Math.round(
                         (double) periodDuration
                                 * 100
                                 / totalDuration
                 );
-
-        periodProgress = Math.min(periodProgress, 100);
-
-        return new PsrActivityDto(
-                breakdown.getId(),
-                task.getSequence(),
-                task.getTaskName(),
-                breakdown.getActivityName(),
-                status,
-                periodProgress,
-                periodDuration,
-                toString(periodActivityStart),
-                toString(periodActivityEnd),
-                toString(breakdown.getActualEndDate())
-        );
     }
+
+    periodProgress = Math.min(periodProgress, 100);
+
+    /*
+     * Do not expose a future actual finish date in an earlier PSR.
+     */
+    String actualFinishForPeriod =
+            completedByPeriodEnd
+                    ? toString(actualFinishDate)
+                    : null;
+
+    return new PsrActivityDto(
+            breakdown.getId(),
+            task.getSequence(),
+            task.getTaskName(),
+            breakdown.getActivityName(),
+            periodStatus,
+            periodProgress,
+            periodDuration,
+            toString(periodActivityStart),
+            toString(periodActivityEnd),
+            actualFinishForPeriod
+    );
+}
+
 
     /**
      * Counts working days inclusively, excluding Saturday and Sunday.
