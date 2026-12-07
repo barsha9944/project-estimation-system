@@ -141,8 +141,12 @@ public class SrsService {
 	                    java.time.LocalDateTime.now()
 	            );
 	        } catch (Exception reviewEx) {
-	            log.error("Failed to initiate SRS Cycle 1 review for opportunity {}: {}",
-	                    opportunityId, reviewEx.getMessage(), reviewEx);
+	            log.error(
+	                    "Failed to initialize SRS review for opportunity {}: {}",
+	                    opportunityId,
+	                    reviewEx.getMessage(),
+	                    reviewEx
+	            );
 	        }
 
 	        return generatedSrs;

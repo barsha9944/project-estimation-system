@@ -218,8 +218,12 @@ public class SddService {
                         java.time.LocalDateTime.now()
                 );
             } catch (Exception reviewEx) {
-                log.error("Failed to initiate SDD Cycle 1 review for opportunity {}: {}",
-                        opportunityId, reviewEx.getMessage(), reviewEx);
+                log.error(
+                        "Failed to initialize SDD review for opportunity {}: {}",
+                        opportunityId,
+                        reviewEx.getMessage(),
+                        reviewEx
+                );
             }
 
             return generatedSdd;

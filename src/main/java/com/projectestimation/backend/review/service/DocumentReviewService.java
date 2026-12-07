@@ -294,6 +294,23 @@ public class DocumentReviewService {
                     opportunity.getId(), docType, review.getId());
             return;
         }
+        
+        if (review.getCycle1Status() != ReviewStatus.COMPLETED) {
+            log.warn(
+                    "Skipping Cycle 2 for review ID {} because Cycle 1 is not completed. Current Cycle 1 status: {}",
+                    review.getId(),
+                    review.getCycle1Status()
+            );
+            return;
+        }
+
+        if (review.getFindingsData() == null || review.getFindingsData().isBlank()) {
+            log.error(
+                    "Cannot process Cycle 2 for review ID {} because Cycle 1 findings are missing",
+                    review.getId()
+            );
+            return;
+        }
 
         String oppName = opportunity.getOpportunityName();
         String sanitizedOpp = sanitizeFileName(oppName);
