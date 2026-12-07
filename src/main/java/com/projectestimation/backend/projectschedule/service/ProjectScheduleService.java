@@ -1,9 +1,9 @@
 package com.projectestimation.backend.projectschedule.service;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -215,11 +215,25 @@ if (response.getTasks() != null) {
      task.setStatus("Not Started");
 
      if (task.getTaskBreakdowns() != null) {
-         task.getTaskBreakdowns().forEach(breakdown -> {
-             breakdown.setStatus("Not Started");
-             breakdown.setProgress(0);
-         });
-     }
+    	    task.getTaskBreakdowns().forEach(breakdown -> {
+
+    	        breakdown.setStatus("Not Started");
+    	        breakdown.setProgress(0);
+
+    	        // Initialize actual allocation from Gemini's recommendation.
+    	        breakdown.setActualResourceCount(
+    	            breakdown.getPlannedResourceCount()
+    	        );
+
+    	        // Default working capacity: 8 hours per resource.
+    	        if (breakdown.getPlannedResourceCount() != null) {
+    	            breakdown.setActualHoursPerDay(
+    	                breakdown.getPlannedResourceCount()
+    	                    .multiply(BigDecimal.valueOf(8))
+    	            );
+    	        }
+    	    });
+    	}
  });
 }
 
@@ -763,6 +777,19 @@ return response;
     response.setId(breakdown.getId());
     response.setActivityName(breakdown.getActivityName());
     response.setDuration(breakdown.getDuration());
+    response.setEstimatedHours(breakdown.getEstimatedHours());
+
+    response.setPlannedResourceCount(
+        breakdown.getPlannedResourceCount()
+    );
+
+    response.setActualResourceCount(
+        breakdown.getActualResourceCount()
+    );
+
+    response.setActualHoursPerDay(
+        breakdown.getActualHoursPerDay()
+    );
     response.setPlannedStartDate(breakdown.getPlannedStartDate());
     response.setPlannedEndDate(breakdown.getPlannedEndDate());
     response.setActualEndDate(breakdown.getActualEndDate());
@@ -1195,6 +1222,22 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 
                     breakdownRequest.setActivityName(
                             breakdown.getActivityName());
+                    
+                    breakdownRequest.setEstimatedHours(
+                    	    breakdown.getEstimatedHours()
+                    	);
+
+                    	breakdownRequest.setPlannedResourceCount(
+                    	    breakdown.getPlannedResourceCount()
+                    	);
+
+                    	breakdownRequest.setActualResourceCount(
+                    	    breakdown.getActualResourceCount()
+                    	);
+
+                    	breakdownRequest.setActualHoursPerDay(
+                    	    breakdown.getActualHoursPerDay()
+                    	);
 
                     breakdownRequest.setDuration(
                             breakdown.getDuration());
@@ -1330,6 +1373,38 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 			}
 
 			breakdown.setActivityName(cleanName);
+			
+			// Preserve original estimated effort.
+			if (breakdownRequest.getEstimatedHours() != null) {
+			    breakdown.setEstimatedHours(
+			        breakdownRequest.getEstimatedHours()
+			    );
+			}
+
+			// Planned allocation is Gemini's original recommendation.
+			// Only initialize it when it doesn't already exist.
+			if (breakdown.getPlannedResourceCount() == null
+			        && breakdownRequest.getPlannedResourceCount() != null) {
+
+			    breakdown.setPlannedResourceCount(
+			        breakdownRequest.getPlannedResourceCount()
+			    );
+			}
+
+			// Actual allocation is user-editable.
+			if (breakdownRequest.getActualResourceCount() != null) {
+			    breakdown.setActualResourceCount(
+			        breakdownRequest.getActualResourceCount()
+			    );
+			}
+
+			// Actual working capacity is user-editable.
+			if (breakdownRequest.getActualHoursPerDay() != null) {
+			    breakdown.setActualHoursPerDay(
+			        breakdownRequest.getActualHoursPerDay()
+			    );
+			}
+			
 			breakdown.setDuration(
 				    calculateWorkingDays(
 				        breakdownRequest.getPlannedStartDate(),

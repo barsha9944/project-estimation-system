@@ -1,5 +1,6 @@
 package com.projectestimation.backend.projectschedule.model;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import jakarta.persistence.Entity;
@@ -48,4 +49,16 @@ public class ProjectScheduleTaskBreakdown {
     private Integer sequence;
 
     private String predecessor;
+    
+ // Original effort allocated to this task breakdown
+    private BigDecimal estimatedHours;
+
+    // Resource allocation recommended by Gemini
+    private BigDecimal plannedResourceCount;
+
+    // Actual resources assigned by the user
+    private BigDecimal actualResourceCount;
+
+    // Actual working capacity per day
+    private BigDecimal actualHoursPerDay;
 }
