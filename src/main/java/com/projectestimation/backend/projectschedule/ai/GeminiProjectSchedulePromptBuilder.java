@@ -228,6 +228,49 @@ REQUIRED TASK BREAKDOWNS
 
 - Project Closure:
   Documentation, Review
+  
+  RESOURCE ALLOCATION RULES
+
+1. The project has a total available resource count specified
+   in Team Size.
+
+2. For every task breakdown, generate:
+   - estimatedHours
+   - plannedResourceCount
+
+3. plannedResourceCount represents the number of resources
+   Gemini recommends for that particular breakdown.
+
+4. Use the total project resource count as the maximum
+   simultaneous resource capacity.
+
+5. Resource allocations may overlap across sequential tasks.
+   However, simultaneously executing tasks must not collectively
+   exceed the available project resource count.
+
+6. Consider:
+   - Task complexity
+   - Estimated effort
+   - Task duration
+   - Task dependencies
+   - Project timeline
+   - Working hours per day
+
+7. estimatedHours must represent the original effort allocated
+   to that breakdown.
+
+8. The sum of estimatedHours across all breakdowns must equal
+   the project Estimated Hours Of Effort, including the
+   allocation strategy specified for this schedule.
+
+9. Do not change the project total estimated effort.
+
+10. plannedResourceCount must be greater than zero.
+
+11. Do not return actualResourceCount or actualHoursPerDay.
+    These are initialized by the backend.
+
+12. Return numeric values, not strings, for both new fields.
 
 Use these exact task and breakdown names.
 Do not substitute different activity names.
@@ -738,17 +781,19 @@ OUTPUT FORMAT
       "status": "PLANNED",
       "taskBreakdowns": [
         {
-          "sequence": 1,
-          "activityName": "",
-          "duration": number,
-          "plannedStartDate": "yyyy-MM-dd",
-          "plannedEndDate": "yyyy-MM-dd",
-          "actualStartDate": "yyyy-MM-dd",
-          "actualEndDate": "yyyy-MM-dd",
-          "actualDuration": number,
-          "predecessor": "",
-          "status": "PLANNED"
-        }
+		  "sequence": 1,
+		  "activityName": "",
+		  "estimatedHours": 40.0,
+		  "plannedResourceCount": 2.0,
+		  "duration": 5,
+		  "plannedStartDate": "yyyy-MM-dd",
+		  "plannedEndDate": "yyyy-MM-dd",
+		  "actualStartDate": "yyyy-MM-dd",
+		  "actualEndDate": "yyyy-MM-dd",
+		  "actualDuration": 5,
+		  "predecessor": "",
+		  "status": "PLANNED"
+		}
       ]
     }
   ]

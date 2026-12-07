@@ -1,5 +1,6 @@
 package com.projectestimation.backend.projectschedule.dto;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import lombok.AllArgsConstructor;
@@ -32,4 +33,12 @@ public class SaveTaskBreakdownRequest {
     private Integer sequence;
 
     private String predecessor;
+    
+    private BigDecimal estimatedHours;
+
+    private BigDecimal plannedResourceCount;
+
+    private BigDecimal actualResourceCount;
+
+    private BigDecimal actualHoursPerDay;
 }
