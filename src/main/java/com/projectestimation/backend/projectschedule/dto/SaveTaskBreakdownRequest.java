@@ -41,4 +41,7 @@ public class SaveTaskBreakdownRequest {
     private BigDecimal actualResourceCount;
 
     private BigDecimal actualHoursPerDay;
+    
+    private BigDecimal plannedHours;
+    private BigDecimal actualHours;
 }
