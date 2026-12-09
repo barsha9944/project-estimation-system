@@ -61,4 +61,8 @@ public class ProjectScheduleTaskBreakdown {
 
     // Actual working capacity per day
     private BigDecimal actualHoursPerDay;
+    
+ // Total planned and actual effort in hours.
+    private BigDecimal plannedHours;
+    private BigDecimal actualHours;
 }

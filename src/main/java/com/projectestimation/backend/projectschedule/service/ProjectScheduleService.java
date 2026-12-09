@@ -206,6 +206,7 @@ public class ProjectScheduleService {
 
 
 ProjectScheduleResponse response = result.schedule();
+normalizeGeneratedDates(response);
 
 //Every regenerated schedule must start with fresh progress.
 response.setCompletedTasks(0);
@@ -399,6 +400,10 @@ return response;
 		    task.setSequence(taskRequest.getSequence());
 		    task.setSprintNumber(taskRequest.getSprintNumber());
 		    task.setTaskName(taskName);
+		    task.setPlannedResourceCount(taskRequest.getPlannedResourceCount());
+		    task.setActualResourceCount(taskRequest.getActualResourceCount());
+		    task.setPlannedHours(taskRequest.getPlannedHours());
+		    task.setActualHours(taskRequest.getActualHours());
 		    task.setDuration(
 		    	    calculateWorkingDays(
 		    	        taskRequest.getPlannedStartDate(),
@@ -765,6 +770,11 @@ return response;
 		response.setActualEndDate(task.getActualEndDate() != null ? task.getActualEndDate() : task.getPlannedEndDate());
 		response.setStatus(task.getStatus());
 		response.setPredecessor(task.getPredecessor());
+		
+		response.setPlannedResourceCount(task.getPlannedResourceCount());
+		response.setActualResourceCount(task.getActualResourceCount());
+		response.setPlannedHours(task.getPlannedHours());
+		response.setActualHours(task.getActualHours());
 
 		return response;
 	}
@@ -778,6 +788,8 @@ return response;
     response.setActivityName(breakdown.getActivityName());
     response.setDuration(breakdown.getDuration());
     response.setEstimatedHours(breakdown.getEstimatedHours());
+    response.setPlannedHours(breakdown.getPlannedHours());
+    response.setActualHours(breakdown.getActualHours());
 
     response.setPlannedResourceCount(
         breakdown.getPlannedResourceCount()
@@ -1199,6 +1211,10 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
             taskRequest.setSprintNumber(task.getSprintNumber());
             taskRequest.setTaskName(task.getTaskName());
             taskRequest.setDuration(task.getDuration());
+            taskRequest.setPlannedResourceCount(task.getPlannedResourceCount());
+            taskRequest.setActualResourceCount(task.getActualResourceCount());
+            taskRequest.setPlannedHours(task.getPlannedHours());
+            taskRequest.setActualHours(task.getActualHours());
 
             taskRequest.setPlannedStartDate(task.getPlannedStartDate());
             taskRequest.setPlannedEndDate(task.getPlannedEndDate());
@@ -1226,7 +1242,9 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
                     breakdownRequest.setEstimatedHours(
                     	    breakdown.getEstimatedHours()
                     	);
-
+                    breakdownRequest.setPlannedHours(breakdown.getPlannedHours());
+                    breakdownRequest.setActualHours(breakdown.getActualHours());
+                    
                     	breakdownRequest.setPlannedResourceCount(
                     	    breakdown.getPlannedResourceCount()
                     	);
@@ -1374,6 +1392,14 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 
 			breakdown.setActivityName(cleanName);
 			
+			if (breakdownRequest.getPlannedHours() != null) {
+			    breakdown.setPlannedHours(breakdownRequest.getPlannedHours());
+			}
+
+			if (breakdownRequest.getActualHours() != null) {
+			    breakdown.setActualHours(breakdownRequest.getActualHours());
+			}
+			
 			// Preserve original estimated effort.
 			if (breakdownRequest.getEstimatedHours() != null) {
 			    breakdown.setEstimatedHours(
@@ -1383,9 +1409,7 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
 
 			// Planned allocation is Gemini's original recommendation.
 			// Only initialize it when it doesn't already exist.
-			if (breakdown.getPlannedResourceCount() == null
-			        && breakdownRequest.getPlannedResourceCount() != null) {
-
+			if (breakdownRequest.getPlannedResourceCount() != null) {
 			    breakdown.setPlannedResourceCount(
 			        breakdownRequest.getPlannedResourceCount()
 			    );
@@ -1466,6 +1490,135 @@ private int calculateWorkingDays(
     }
 
     return workingDays;
+}
+
+private LocalDate addWorkingDays(LocalDate startDate, int workingDays) {
+    LocalDate date = moveToNextWorkingDay(startDate);
+    int completedDays = 1;
+
+    while (completedDays < workingDays) {
+        date = date.plusDays(1);
+
+        if (!isWeekend(date)) {
+            completedDays++;
+        }
+    }
+
+    return date;
+}
+
+private void normalizeGeneratedDates(ProjectScheduleResponse response) {
+
+    if (response.getTasks() == null) {
+        return;
+    }
+
+    LocalDate previousEndDate = null;
+
+    for (ProjectScheduleTaskResponse task : response.getTasks()) {
+
+        List<TaskBreakdownResponse> breakdowns =
+                task.getTaskBreakdowns();
+
+        if (breakdowns != null && !breakdowns.isEmpty()) {
+
+            LocalDate firstStart = null;
+            LocalDate lastEnd = null;
+
+            for (TaskBreakdownResponse breakdown : breakdowns) {
+
+                LocalDate originalStart = breakdown.getPlannedStartDate();
+                LocalDate originalEnd = breakdown.getPlannedEndDate();
+
+                if (originalStart == null || originalEnd == null) {
+                    continue;
+                }
+
+                int workingDays =
+                        breakdown.getDuration() != null
+                                && breakdown.getDuration() > 0
+                                ? breakdown.getDuration()
+                                : calculateWorkingDays(
+                                        originalStart, originalEnd
+                                );
+
+                if (workingDays <= 0) {
+                    workingDays = 1;
+                }
+
+                LocalDate startDate;
+
+                if (previousEndDate != null) {
+                    startDate = moveToNextWorkingDay(
+                            previousEndDate.plusDays(1)
+                    );
+                } else {
+                    startDate = moveToNextWorkingDay(originalStart);
+                }
+
+                LocalDate endDate =
+                        addWorkingDays(startDate, workingDays);
+
+                breakdown.setPlannedStartDate(startDate);
+                breakdown.setPlannedEndDate(endDate);
+                breakdown.setDuration(workingDays);
+
+                if (firstStart == null) {
+                    firstStart = startDate;
+                }
+
+                lastEnd = endDate;
+                previousEndDate = endDate;
+            }
+
+            if (firstStart != null && lastEnd != null) {
+                task.setPlannedStartDate(firstStart);
+                task.setPlannedEndDate(lastEnd);
+                task.setDuration(
+                        calculateWorkingDays(firstStart, lastEnd)
+                );
+            }
+
+        } else {
+
+            LocalDate originalStart = task.getPlannedStartDate();
+            LocalDate originalEnd = task.getPlannedEndDate();
+
+            if (originalStart == null || originalEnd == null) {
+                continue;
+            }
+
+            int workingDays =
+                    task.getDuration() != null && task.getDuration() > 0
+                            ? task.getDuration()
+                            : calculateWorkingDays(
+                                    originalStart, originalEnd
+                            );
+
+            if (workingDays <= 0) {
+                workingDays = 1;
+            }
+
+            LocalDate startDate;
+
+            if (previousEndDate != null) {
+                startDate = moveToNextWorkingDay(
+                        previousEndDate.plusDays(1)
+                );
+            } else {
+                startDate = moveToNextWorkingDay(originalStart);
+            }
+
+            LocalDate endDate =
+                    addWorkingDays(startDate, workingDays);
+
+            task.setPlannedStartDate(startDate);
+            task.setPlannedEndDate(endDate);
+            task.setDuration(workingDays);
+
+            previousEndDate = endDate;
+        }
+    }
 }
 
 }

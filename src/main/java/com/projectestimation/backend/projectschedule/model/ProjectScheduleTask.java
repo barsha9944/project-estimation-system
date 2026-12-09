@@ -1,5 +1,6 @@
 package com.projectestimation.backend.projectschedule.model;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -51,6 +52,12 @@ public class ProjectScheduleTask {
     private String predecessor;
 
     private String status;
+    
+ // Planned and actual resource allocation and effort.
+    private BigDecimal plannedResourceCount;
+    private BigDecimal actualResourceCount;
+    private BigDecimal plannedHours;
+    private BigDecimal actualHours;
     
     @OneToMany(
             mappedBy = "projectScheduleTask",

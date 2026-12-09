@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class GeminiProperties {
 
 
-    private static String apiKey = "AQ.Ab8RN6Iv4sMKF-hAWEIQtFLfg1lyDD7YL4cZDYya3ZwFeHjXcQ"; //put your gemini key here and never push it to git
+    private static String apiKey = "AQ.Ab8RN6JguR0QBl_SpNnH9lfDgMV9x8VxSjsdSw5kQn9Vdhr63Q"; //put your gemini key here and never push it to git
 
     private String baseUrl = "https://generativelanguage.googleapis.com/v1beta";
     private String model = "gemini-3.1-flash-lite";

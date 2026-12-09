@@ -1,5 +1,6 @@
 package com.projectestimation.backend.projectschedule.dto;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -26,6 +27,11 @@ public class SaveProjectScheduleTaskRequest {
     private String predecessor;
 
     private String status;
+    
+    private BigDecimal plannedResourceCount;
+    private BigDecimal actualResourceCount;
+    private BigDecimal plannedHours;
+    private BigDecimal actualHours;
     
     private List<SaveTaskBreakdownRequest> taskBreakdowns;
 
@@ -117,6 +123,38 @@ public class SaveProjectScheduleTaskRequest {
         this.status = status;
     }
 
+    public BigDecimal getPlannedResourceCount() {
+        return plannedResourceCount;
+    }
+
+    public void setPlannedResourceCount(BigDecimal plannedResourceCount) {
+        this.plannedResourceCount = plannedResourceCount;
+    }
+
+    public BigDecimal getActualResourceCount() {
+        return actualResourceCount;
+    }
+
+    public void setActualResourceCount(BigDecimal actualResourceCount) {
+        this.actualResourceCount = actualResourceCount;
+    }
+
+    public BigDecimal getPlannedHours() {
+        return plannedHours;
+    }
+
+    public void setPlannedHours(BigDecimal plannedHours) {
+        this.plannedHours = plannedHours;
+    }
+
+    public BigDecimal getActualHours() {
+        return actualHours;
+    }
+
+    public void setActualHours(BigDecimal actualHours) {
+        this.actualHours = actualHours;
+    }
+    
 	public List<SaveTaskBreakdownRequest> getTaskBreakdowns() {
 		return taskBreakdowns;
 	}
