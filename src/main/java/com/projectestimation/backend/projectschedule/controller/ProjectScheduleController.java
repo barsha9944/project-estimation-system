@@ -100,4 +100,16 @@ public class ProjectScheduleController {
 
 	}
 
+	@PostMapping("/discard-generated")
+	public ResponseEntity<ApiResponse<Void>> discardGeneratedProjectSchedule(
+			@PathVariable Long opportunityId
+	) {
+
+		projectScheduleService.discardGeneratedSchedule(opportunityId);
+
+		return ResponseEntity.ok(
+				ApiResponse.success("Unsaved generated project schedule discarded successfully.", null));
+
+	}
+
 }
