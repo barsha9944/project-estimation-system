@@ -28,6 +28,7 @@ import com.projectestimation.backend.auth.model.User;
 import com.projectestimation.backend.common.enums.ProposalType;
 import com.projectestimation.backend.common.exception.ProposalFailedException;
 import com.projectestimation.backend.common.exception.ResourceNotFoundException;
+import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 import com.projectestimation.backend.estimation.ai.GeminiEstimationClient;
 import com.projectestimation.backend.estimation.model.EstimationAnalysis;
 import com.projectestimation.backend.estimation.repository.EstimationAnalysisRepository;
@@ -49,7 +50,7 @@ public class ProposalService {
 	private static final Logger log = LogManager.getLogger(ProposalService.class);
 	private static final String DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-	@Value("${proposal.storage.path}")
+	@Value("${proposal.storage.path:}")
 	private String proposalStoragePath;
 
 	private final ProposalRepository proposalRepository;
@@ -58,17 +59,20 @@ public class ProposalService {
 	private final ParametersRepository parametersRepository;
 	private final GeminiProposalOrchestrator geminiProposalOrchestrator;
 	private final PandocDocxConverter pandocDocxConverter;
+	private final OpportunityDocumentStorageService documentStorageService;
 
 	public ProposalService(ProposalRepository proposalRepository,
 			EstimationAnalysisRepository estimationAnalysisRepository, OpportunityRepository opportunityRepository,
 			ParametersRepository parametersRepository, GeminiProposalOrchestrator geminiProposalOrchestrator,
-			PandocDocxConverter pandocDocxConverter) {
+			PandocDocxConverter pandocDocxConverter,
+			OpportunityDocumentStorageService documentStorageService) {
 		this.proposalRepository = proposalRepository;
 		this.estimationAnalysisRepository = estimationAnalysisRepository;
 		this.opportunityRepository = opportunityRepository;
 		this.parametersRepository = parametersRepository;
 		this.geminiProposalOrchestrator = geminiProposalOrchestrator;
 		this.pandocDocxConverter = pandocDocxConverter;
+		this.documentStorageService = documentStorageService;
 	}
 
 	/**
@@ -86,14 +90,25 @@ public class ProposalService {
 		String title = opportunity.getOpportunityName() + " - Proposal v" + nextVersion;
 		String fileBaseName = "proposal-" + opportunity.getOpportunityName() + "-v" + nextVersion;
 
-		Path proposalDir = Paths.get(proposalStoragePath, "opportunity-" + opportunityId, "proposal-v" + nextVersion);
-
-		try {
-			if (!Files.isDirectory(proposalDir)) {
-				Files.createDirectories(proposalDir);
+		Path proposalDir;
+		if (opportunity.getProjectFolderPath() != null && !opportunity.getProjectFolderPath().isBlank()) {
+			try {
+				proposalDir = documentStorageService.getDocumentFolder(opportunityId, "proposal-v" + nextVersion);
+			} catch (IOException e) {
+				throw new ProposalFailedException("Failed to create proposal directory", e);
 			}
-		} catch (IOException e) {
-			throw new ProposalFailedException("Failed to create proposal directory", e);
+		} else {
+			if (proposalStoragePath == null || proposalStoragePath.isBlank()) {
+				throw new ProposalFailedException("Legacy proposal.storage.path is not configured");
+			}
+			proposalDir = Paths.get(proposalStoragePath, "opportunity-" + opportunityId, "proposal-v" + nextVersion);
+			try {
+				if (!Files.isDirectory(proposalDir)) {
+					Files.createDirectories(proposalDir);
+				}
+			} catch (IOException e) {
+				throw new ProposalFailedException("Failed to create proposal directory", e);
+			}
 		}
 
 		AiProposalResult aiResult = geminiProposalOrchestrator.generateProposal(opportunity, analysis, proposalType,

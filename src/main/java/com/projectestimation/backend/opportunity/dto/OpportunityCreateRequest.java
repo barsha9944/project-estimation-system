@@ -17,5 +17,6 @@ public record OpportunityCreateRequest(
 		@NotBlank(message = "Opportunity name is required") String opportunityName,
 		@NotBlank(message = "Client name is required") String clientName, String requirementSummary,
 		@NotNull(message = "Priority is required") Priority priority, LocalDate expectedDeliveryDate,
-		@NotNull(message = "Components are required") List<String> components, FileStorageDto attachmendDta) {
+		@NotNull(message = "Components are required") List<String> components, FileStorageDto attachmendDta,
+		String parentFolderPath) {
 }

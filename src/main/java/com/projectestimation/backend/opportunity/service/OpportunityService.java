@@ -26,7 +26,10 @@ import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.projectestimation.backend.common.exception.BadRequestException;
 import com.projectestimation.backend.common.exception.ResourceNotFoundException;
+import com.projectestimation.backend.common.storage.FolderSelectionService;
+import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 import com.projectestimation.backend.constants.ProjectConstants;
 import com.projectestimation.backend.opportunity.dto.FileStorageDto;
 import com.projectestimation.backend.opportunity.dto.OpportunityCreateRequest;
@@ -62,6 +65,13 @@ public class OpportunityService {
 
 	// Added for Project Team
 	private final ProjectTeamRepository projectTeamRepository;
+	private final FolderSelectionService folderSelectionService;
+
+	private static final Set<String> RESERVED_WINDOWS_NAMES = Set.of(
+			"CON", "PRN", "AUX", "NUL",
+			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+	);
 
 	public OpportunityService(
 			OpportunityRepository opportunityRepository,
@@ -69,7 +79,8 @@ public class OpportunityService {
 			Environment environment,
 			OpportunityFileRepository opportunityFileRepository,
 			SequenceService sequenceService,
-			ProjectTeamRepository projectTeamRepository) {
+			ProjectTeamRepository projectTeamRepository,
+			FolderSelectionService folderSelectionService) {
 
 		this.opportunityRepository = opportunityRepository;
 		this.fileUploadUtil = fileUploadUtil;
@@ -79,57 +90,85 @@ public class OpportunityService {
 
 		// Added for Project Team
 		this.projectTeamRepository = projectTeamRepository;
+		this.folderSelectionService = folderSelectionService;
 	}
 
 	public OpportunityResponse createOpportunity(OpportunityCreateRequest request) {
 		Opportunity opportunity = new Opportunity();
-		OpportunityFile oOpportunityFile = null;
+		applyCreateRequest(opportunity, request);
+
+		boolean hasSummary = opportunity.getRequirementSummary() != null && !opportunity.getRequirementSummary().isBlank();
+		if (!hasSummary && request.attachmendDta() == null) {
+			throw new BadRequestException("Either requirement summary or requirement document must be present");
+		}
+
+		// Open Windows folder-selection dialog (or validate supplied parentFolderPath) BEFORE any DB transaction
+		Path parentDir;
+		if (request.parentFolderPath() != null && !request.parentFolderPath().isBlank()) {
+			parentDir = folderSelectionService.validateParentDirectory(Path.of(request.parentFolderPath()));
+		} else {
+			parentDir = folderSelectionService.selectParentDirectory(opportunity.getOpportunityName())
+					.orElseThrow(() -> new BadRequestException(
+							"Folder selection was cancelled. Opportunity was not created."));
+		}
+
+		Path projectFolder = resolveNewProjectFolder(parentDir, opportunity.getOpportunityName());
+		boolean folderCreated = false;
+
 		try {
-			applyCreateRequest(opportunity, request);
+			createProjectFolderStructureAt(projectFolder);
+			folderCreated = true;
+
 			long opportunityId = sequenceService.getNextValue();
 			log.info("opportunityId :: {}", opportunityId);
 			if (opportunityId == 0) {
 				throw new RuntimeException("Error occured ");
 			}
 			opportunity.setId(opportunityId);
-			log.info("req summery :: {}", opportunity.getRequirementSummary());
-			if (opportunity.getRequirementSummary() == null || opportunity.getRequirementSummary() == "") {
-				log.info("req summery mot present");
-				if (request.attachmendDta() != null) {
-					FileStorageDto storage = request.attachmendDta();
-					Path srcPath = Paths.get(storage.getStoredLocation(), storage.getFileName());
-					log.info("sorce path : {}", srcPath);
-					Path destPath = Paths
-							.get(environment.getProperty("proposal.storage.path").concat("/").concat("opportunity-")
-									.concat(String.valueOf(opportunityId)).concat("/").concat("uploaded_files"));
-					log.info("destPath : {}", destPath);
-					if (!Files.isDirectory(destPath)) {
-						Files.createDirectories(destPath);
-					}
-					Path destination = destPath.resolve(storage.getFileName());
-					log.info("destination : {}", destination);
-					Files.copy(srcPath, destination, StandardCopyOption.REPLACE_EXISTING);
-					oOpportunityFile = FileStorageMapper.toOppotunityFileEntity(storage);
-					oOpportunityFile.setStoredLocation(destination.toString());
-					oOpportunityFile.setOpportunity(opportunity);
-					oOpportunityFile.setCreatedBy(null);
-					oOpportunityFile.setCreatedOn(LocalDateTime.now());
-					oOpportunityFile.setUpdatedOn(LocalDateTime.now());
+			opportunity.setProjectFolderPath(projectFolder.toString());
 
-				} else {
-					throw new RuntimeException("Eithr requirment summery or requirmrment document must be present");
+			if (!hasSummary && request.attachmendDta() != null) {
+				FileStorageDto storage = request.attachmendDta();
+				Path srcPath = Paths.get(storage.getStoredLocation(), storage.getFileName()).normalize();
+				if (!Files.exists(srcPath) || !Files.isRegularFile(srcPath)) {
+					throw new BadRequestException("Uploaded requirement document could not be found in staging storage.");
 				}
-			}
-			if (oOpportunityFile != null) {
+				Path destDir = projectFolder.resolve("uploaded_files").normalize();
+				Files.createDirectories(destDir);
+				String safeFileName = Path.of(storage.getFileName()).getFileName().toString();
+				Path destination = destDir.resolve(safeFileName).normalize();
+				if (!destination.startsWith(destDir)) {
+					throw new BadRequestException("Invalid requirement file name.");
+				}
+				Files.move(srcPath, destination, StandardCopyOption.REPLACE_EXISTING);
+
+				if (storage.getFileId() != null) {
+					opportunityFileRepository.findById(storage.getFileId()).ifPresent(fs -> {
+						fs.setStoredLocation(destDir.toString());
+						opportunityFileRepository.save(fs);
+					});
+				}
+
+				OpportunityFile oOpportunityFile = FileStorageMapper.toOppotunityFileEntity(storage);
+				oOpportunityFile.setStoredLocation(destination.toString());
+				oOpportunityFile.setOpportunity(opportunity);
+				oOpportunityFile.setCreatedBy(null);
+				oOpportunityFile.setCreatedOn(LocalDateTime.now());
+				oOpportunityFile.setUpdatedOn(LocalDateTime.now());
 				opportunity.setOpportunityFile(oOpportunityFile);
 			}
+
 			Opportunity saved = opportunityRepository.save(opportunity);
-
-			// Create the standard document folder structure for this opportunity
-			createOpportunityFolderStructure(saved);
-
 			return toResponse(saved);
+		} catch (BadRequestException e) {
+			if (folderCreated) {
+				cleanupCreatedFolderQuietly(projectFolder);
+			}
+			throw e;
 		} catch (Exception e) {
+			if (folderCreated) {
+				cleanupCreatedFolderQuietly(projectFolder);
+			}
 			log.error("Error occured while creating opportunity :: ", e);
 			throw new RuntimeException("Unable to create opportunity ", e);
 		}
@@ -153,20 +192,18 @@ public class OpportunityService {
 			FileStorageDto storageDto = request.opportunityFileStorage();
 			if (storageDto != null) {
 				Path filePath = Paths.get(storageDto.getStoredLocation(), storageDto.getFileName()).normalize();
-				Path destPath = Paths.get(environment.getProperty("proposal.storage.path")
-						.concat("opportunity-" + saved.getId()).concat("req_files"));
+				Path destDir = resolveOpportunitySubfolder(saved, "uploaded_files");
 				try {
-
-					if (!Files.isDirectory(destPath)) {
-						Files.createDirectory(destPath);
+					Files.createDirectories(destDir);
+					Path targetFile = destDir.resolve(filePath.getFileName()).normalize();
+					if (!targetFile.startsWith(destDir)) {
+						throw new BadRequestException("Invalid uploaded file path.");
 					}
-					Files.move(filePath, destPath, StandardCopyOption.REPLACE_EXISTING);
-
+					Files.move(filePath, targetFile, StandardCopyOption.REPLACE_EXISTING);
 				} catch (IOException e) {
-					// TODO Auto-generated catch block
-
+					log.error("Failed to move requirement file for opportunity {}", saved.getId(), e);
+					throw new RuntimeException("Unable to move requirement file", e);
 				}
-
 			}
 		}
 		return toResponse(saved);
@@ -265,7 +302,8 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 		opportunity.setEnterpriseContexts(copyList(request.enterpriseContexts()));
 		opportunity.setOpportunityName(request.opportunityName().trim());
 		opportunity.setClientName(request.clientName().trim());
-		opportunity.setRequirementSummary(request.requirementSummary().trim());
+		opportunity.setRequirementSummary(
+				request.requirementSummary() != null ? request.requirementSummary().trim() : null);
 		opportunity.setPriority(request.priority());
 		opportunity.setExpectedDeliveryDate(request.expectedDeliveryDate());
 		opportunity.setComponents(copyList(request.components()));
@@ -279,7 +317,8 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 		opportunity.setEnterpriseContexts(copyList(request.enterpriseContexts()));
 		opportunity.setOpportunityName(request.opportunityName().trim());
 		opportunity.setClientName(request.clientName().trim());
-		opportunity.setRequirementSummary(request.requirementSummary().trim());
+		opportunity.setRequirementSummary(
+				request.requirementSummary() != null ? request.requirementSummary().trim() : null);
 		opportunity.setPriority(request.priority());
 		opportunity.setExpectedDeliveryDate(request.expectedDeliveryDate());
 		opportunity.setComponents(copyList(request.components()));
@@ -298,7 +337,8 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 				List.copyOf(opportunity.getEnterpriseContexts()), opportunity.getOpportunityName(),
 				opportunity.getClientName(), opportunity.getRequirementSummary(), opportunity.getPriority(),
 				opportunity.getExpectedDeliveryDate(), List.copyOf(opportunity.getComponents()),
-				opportunity.getStatus(), opportunity.getCreatedAt(), opportunity.getUpdatedAt());
+				opportunity.getStatus(), opportunity.getCreatedAt(), opportunity.getUpdatedAt(),
+				opportunity.getProjectFolderPath());
 	}
 
 	private OpportunityListResponse toListResponse(Opportunity opportunity) {
@@ -312,6 +352,9 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 		long allowedSize;
 		FileStorage returnResponse = null;
 		String destinationPath = environment.getProperty("file.upload-dir");
+		if (destinationPath == null || destinationPath.isBlank()) {
+			destinationPath = Path.of(System.getProperty("java.io.tmpdir"), "project-estimation-uploads").toString();
+		}
 		Set<String> allowedExtensions = Set.of(ProjectConstants.EXTENTION_PDF, ProjectConstants.EXTENTION_DOC,
 				ProjectConstants.EXTENTION_DOCX);
 		try {
@@ -424,59 +467,83 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 
 	}
 	
-	private void createOpportunityFolderStructure(Opportunity opportunity) throws IOException {
+	private Path resolveNewProjectFolder(Path parentDir, String opportunityName) {
+		String safeName = OpportunityDocumentStorageService.sanitizeFolderName(opportunityName);
+		if (safeName.isBlank() || ".".equals(safeName) || "..".equals(safeName)
+				|| RESERVED_WINDOWS_NAMES.contains(safeName.toUpperCase())) {
+			throw new BadRequestException("Invalid project/opportunity name for folder creation.");
+		}
+		Path projectFolder = parentDir.resolve(safeName).toAbsolutePath().normalize();
+		if (projectFolder.getParent() == null || !projectFolder.getParent().equals(parentDir)
+				|| !projectFolder.startsWith(parentDir)) {
+			throw new BadRequestException("Invalid opportunity folder path.");
+		}
+		if (Files.exists(projectFolder)) {
+			throw new BadRequestException(
+					"A folder named '" + safeName + "' already exists in the selected directory.");
+		}
+		return projectFolder;
+	}
 
-	    String storageRoot = environment.getProperty("proposal.storage.path");
+	private Path resolveOpportunitySubfolder(Opportunity opportunity, String subfolder) {
+		if (opportunity.getProjectFolderPath() != null && !opportunity.getProjectFolderPath().isBlank()) {
+			Path root = Path.of(opportunity.getProjectFolderPath()).toAbsolutePath().normalize();
+			Path resolved = root.resolve(subfolder).normalize();
+			if (!resolved.startsWith(root)) {
+				throw new BadRequestException("Invalid subfolder path.");
+			}
+			return resolved;
+		}
+		String legacyRoot = environment.getProperty("proposal.storage.path");
+		if (legacyRoot == null || legacyRoot.isBlank()) {
+			throw new IllegalStateException("Legacy property 'proposal.storage.path' is not configured");
+		}
+		return Paths.get(legacyRoot, "opportunity-" + opportunity.getId(), subfolder).toAbsolutePath().normalize();
+	}
 
-	    if (storageRoot == null || storageRoot.isBlank()) {
-	        throw new IllegalStateException(
-	                "Property 'proposal.storage.path' is not configured"
-	        );
-	    }
+	private void createProjectFolderStructureAt(Path opportunityFolder) throws IOException {
+		List<String> folders = List.of(
+				"Backup",
 
-	    String opportunityName = opportunity.getOpportunityName()
-	            .trim()
-	            .replaceAll("[\\\\/:*?\"<>|]", "_");
+				"Quality/RTM",
+				"Quality/MOM",
+				"Quality/PSR",
+				"Quality/Test/Test Case",
+				"Quality/Review",
+				"Quality/CAR",
+				"Quality/DAR",
+				"Quality/QPM",
 
-	    Path opportunityFolder = Paths.get(storageRoot)
-	            .resolve(opportunityName)
-	            .normalize();
+				"Baseline/SRS",
+				"Baseline/SDD",
+				"Baseline/PMP",
 
-	    Path normalizedRoot = Paths.get(storageRoot).toAbsolutePath().normalize();
-	    opportunityFolder = opportunityFolder.toAbsolutePath().normalize();
+				"Code"
+		);
 
-	    if (!opportunityFolder.startsWith(normalizedRoot)) {
-	        throw new IllegalArgumentException("Invalid opportunity folder name");
-	    }
+		Files.createDirectories(opportunityFolder);
 
-	    List<String> folders = List.of(
-	            "Backup",
+		for (String folder : folders) {
+			Files.createDirectories(opportunityFolder.resolve(folder));
+		}
 
-	            "Quality/RTM",
-	            "Quality/MOM",
-	            "Quality/PSR",
-	            "Quality/Test/Test Case",
-	            "Quality/Review",
-	            "Quality/CAR",
-	            "Quality/DAR",
-	            "Quality/QPM",
+		log.info("Created document folder structure at: {}", opportunityFolder);
+	}
 
-	            "Baseline/SRS",
-	            "Baseline/SDD",
-	            "Baseline/PMP",
-
-	            "Code"
-	    );
-
-	    Files.createDirectories(opportunityFolder);
-
-	    for (String folder : folders) {
-	        Files.createDirectories(opportunityFolder.resolve(folder));
-	    }
-
-	    log.info(
-	            "Created document folder structure for opportunity: {}",
-	            opportunity.getOpportunityName()
-	    );
+	private void cleanupCreatedFolderQuietly(Path projectFolder) {
+		try {
+			if (projectFolder != null && Files.exists(projectFolder)) {
+				try (var stream = Files.walk(projectFolder)) {
+					stream.sorted(Comparator.reverseOrder()).forEach(path -> {
+						try {
+							Files.deleteIfExists(path);
+						} catch (IOException ignored) {
+						}
+					});
+				}
+			}
+		} catch (IOException ex) {
+			log.warn("Failed to clean up project folder {} after failed opportunity creation", projectFolder, ex);
+		}
 	}
 }

@@ -22,6 +22,7 @@ public record OpportunityResponse(
         List<String> components,
         OpportunityStatus status,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        String projectFolderPath
 ) {
 }

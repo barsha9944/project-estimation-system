@@ -36,16 +36,30 @@ public class OpportunityDocumentStorageService {
 
     public OpportunityDocumentStorageService(
             OpportunityRepository opportunityRepository,
-            @Value("${proposal.storage.path}") String storagePath) {
+            @Value("${proposal.storage.path:}") String storagePath) {
 
         this.opportunityRepository = opportunityRepository;
-        this.storageRoot = Path.of(storagePath)
-                .toAbsolutePath()
-                .normalize();
+        this.storageRoot = (storagePath == null || storagePath.isBlank())
+                ? null
+                : Path.of(storagePath).toAbsolutePath().normalize();
+    }
+
+    /**
+     * Sanitizes a project/opportunity name for use as a Windows folder name while preserving readable spaces.
+     */
+    public static String sanitizeFolderName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String sanitized = name.trim()
+                .replaceAll("[\\\\/:*?\"<>|]", "_")
+                .replaceAll("[.\\s]+$", "");
+        return sanitized;
     }
 
     /**
      * Returns the folder belonging to an opportunity.
+     * Uses {@code opportunity.getProjectFolderPath()} when present; falls back to legacy storageRoot otherwise.
      */
     public Path getOpportunityFolder(Long opportunityId) throws IOException {
 
@@ -53,16 +67,29 @@ public class OpportunityDocumentStorageService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Opportunity not found: " + opportunityId));
 
-        String safeOpportunityName = opportunity.getOpportunityName()
-                .trim()
-                .replaceAll("[\\\\/:*?\"<>|]", "_");
+        Path opportunityFolder;
+        String configuredPath = opportunity.getProjectFolderPath();
 
-        Path opportunityFolder = storageRoot.resolve(safeOpportunityName)
-                .normalize()
-                .toAbsolutePath();
+        if (configuredPath != null && !configuredPath.isBlank()) {
+            opportunityFolder = Path.of(configuredPath)
+                    .toAbsolutePath()
+                    .normalize();
+        } else {
+            if (storageRoot == null) {
+                throw new IllegalStateException(
+                        "Legacy storage path 'proposal.storage.path' is not configured for opportunity: " + opportunityId);
+            }
+            String safeOpportunityName = sanitizeFolderName(opportunity.getOpportunityName());
+            if (safeOpportunityName.isBlank() || ".".equals(safeOpportunityName) || "..".equals(safeOpportunityName)) {
+                throw new IOException("Invalid opportunity folder name");
+            }
+            opportunityFolder = storageRoot.resolve(safeOpportunityName)
+                    .normalize()
+                    .toAbsolutePath();
 
-        if (!opportunityFolder.startsWith(storageRoot)) {
-            throw new IOException("Invalid opportunity folder path");
+            if (!opportunityFolder.startsWith(storageRoot)) {
+                throw new IOException("Invalid opportunity folder path");
+            }
         }
 
         Files.createDirectories(opportunityFolder);

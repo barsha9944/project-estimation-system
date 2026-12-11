@@ -49,6 +49,9 @@ public class Opportunity {
     @Column(nullable = false)
     private String clientName;
 
+    @Column(name = "project_folder_path", length = 1000)
+    private String projectFolderPath;
+
     
     private String requirementSummary;
 
