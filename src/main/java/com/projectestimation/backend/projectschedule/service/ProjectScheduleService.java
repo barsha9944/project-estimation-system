@@ -11,9 +11,11 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
@@ -276,13 +278,25 @@ return response;
 	) {
 
 		List<String> filesToBackupAfterCommit = new ArrayList<>();
+		ScheduleExcelPromotion excelPromotion = new ScheduleExcelPromotion();
 
-		ProjectSchedule savedSchedule = transactionTemplate.execute(status -> {
+		try {
+			Opportunity opportunity = opportunityRepository.findById(opportunityId)
+					.orElseThrow(() -> new ResourceNotFoundException("Opportunity not found."));
+			byte[] excelBytes = projectScheduleExcelExporter.export(request, opportunityId);
+			promotePendingScheduleExcel(opportunityId, opportunity.getOpportunityName(), excelBytes, excelPromotion);
+		} catch (Exception ex) {
+			restoreScheduleExcelAfterFailure(excelPromotion, ex);
+			log.error("Failed finalizing Project Schedule Excel before database save for opportunity {}: {}", opportunityId, ex.getMessage(), ex);
+			throw new ProjectScheduleFailedException("Failed to finalize Project Schedule Excel file.", ex);
+		}
+
+		try {
+			transactionTemplate.execute(status -> {
 			ProjectSchedule schedule = projectScheduleRepository.findByOpportunityId(opportunityId).orElse(null);
+			boolean replacingGeneratedSchedule = schedule != null && excelPromotion.hadPending;
 
 			Set<Integer> affectedPsrVersions = determineAffectedPsrVersions(request, schedule);
-
-			boolean hadExistingMoms = momRepository.existsByOpportunityId(opportunityId);
 
 			if (schedule == null) {
 				schedule = new ProjectSchedule();
@@ -311,28 +325,30 @@ return response;
 
 			schedule = projectScheduleRepository.save(schedule);
 
-			// 1. Delete ProjectMetricsSprint -> ProjectMetrics before clearing tasks (FK constraint).
-			deleteExistingProjectMetrics(opportunityId);
-
-			// 2. Delete existing PSR and MOM DB records; collect file paths to back up after commit.
-			filesToBackupAfterCommit.addAll(deleteExistingPsrAndMomRecords(opportunityId));
-
-			projectScheduleRepository.flush();
-
-			// 3. Delete all existing schedule tasks and their breakdowns (preserving parent ProjectSchedule ID).
 			List<ProjectScheduleTask> existingTasks = schedule.getTasks();
+			if (replacingGeneratedSchedule) {
+				// A newly generated replacement invalidates schedule-derived snapshots.
+				deleteExistingProjectMetrics(opportunityId);
+				filesToBackupAfterCommit.addAll(deleteExistingPsrAndMomRecords(opportunityId));
+				projectScheduleRepository.flush();
+				if (existingTasks != null) existingTasks.clear();
+			}
 
 			if (existingTasks == null) {
 				existingTasks = new ArrayList<>();
 				schedule.setTasks(existingTasks);
-			} else {
-				existingTasks.clear();
 			}
 
-			projectScheduleRepository.save(schedule);
-			projectScheduleRepository.flush();
+			Map<Long, ProjectScheduleTask> existingTasksById = new HashMap<>();
+			Map<String, ProjectScheduleTask> existingTasksByName = new HashMap<>();
+			if (!replacingGeneratedSchedule) {
+				for (ProjectScheduleTask existingTask : existingTasks) {
+					if (existingTask.getId() != null) existingTasksById.put(existingTask.getId(), existingTask);
+					if (existingTask.getTaskName() != null) existingTasksByName.putIfAbsent(existingTask.getTaskName().trim().toLowerCase(), existingTask);
+				}
+			}
 
-			// 4. Insert newly generated tasks and breakdowns (new IDs generated).
+			Set<Long> retainedTaskIds = new HashSet<>();
 			Set<String> processedTaskNames = new HashSet<>();
 
 			for (SaveProjectScheduleTaskRequest taskRequest : request.getTasks()) {
@@ -349,9 +365,19 @@ return response;
 					continue;
 				}
 
-				ProjectScheduleTask task = new ProjectScheduleTask();
-
+				ProjectScheduleTask task = null;
+				if (!replacingGeneratedSchedule && taskRequest.getId() != null) {
+				task = existingTasksById.get(taskRequest.getId());
+				}
+				if (task == null && !replacingGeneratedSchedule) {
+				task = existingTasksByName.get(nameKey);
+				}
+				if (task == null) {
+				task = new ProjectScheduleTask();
 				task.setProjectSchedule(schedule);
+					existingTasks.add(task);
+				}
+
 				task.setSequence(taskRequest.getSequence());
 				task.setSprintNumber(taskRequest.getSprintNumber());
 				task.setTaskName(taskName);
@@ -380,13 +406,19 @@ return response;
 				task.setPredecessor(taskRequest.getPredecessor());
 				task.setStatus(taskRequest.getStatus());
 
-				existingTasks.add(task);
-
 				ProjectScheduleTask savedTask = projectScheduleTaskRepository.save(task);
+				if (savedTask.getId() != null) retainedTaskIds.add(savedTask.getId());
+				if (savedTask.getTaskName() != null) existingTasksByName.put(nameKey, savedTask);
 
 				if (taskRequest.getTaskBreakdowns() != null) {
 					saveOrMergeBreakdowns(savedTask, taskRequest.getTaskBreakdowns());
 				}
+			}
+
+			if (!replacingGeneratedSchedule) {
+				existingTasks.removeIf(existingTask -> existingTask.getId() != null
+						&& !retainedTaskIds.contains(existingTask.getId())
+						&& !projectMetricsSprintRepository.existsByProjectScheduleTask_Id(existingTask.getId()));
 			}
 
 			int completedTasks = (int) existingTasks.stream()
@@ -409,21 +441,32 @@ return response;
 			schedule = projectScheduleRepository.save(schedule);
 			projectScheduleRepository.flush();
 
-			// Publish AFTER_COMMIT event for PSR synchronization (and MOM regeneration if MOMs existed).
+			schedule.setFilePath(excelPromotion.relativePath);
+			schedule.setFileHash(excelPromotion.fileHash);
+			schedule.setFileLastModified(excelPromotion.fileLastModified);
+			schedule = projectScheduleRepository.save(schedule);
+			projectScheduleRepository.flush();
+
+			// Publish the save event without requesting automatic MOM regeneration.
 			applicationEventPublisher.publishEvent(
 					new ProjectScheduleSavedEvent(
 							opportunityId,
 							affectedPsrVersions,
-							hadExistingMoms,
+							false,
 							request.getProjectStartDate(),
 							request.getProjectEndDate()
 					)
 			);
 
 			return schedule;
-		});
+			});
+		} catch (RuntimeException ex) {
+			restoreScheduleExcelAfterFailure(excelPromotion, ex);
+			throw ex;
+		}
+		cleanupScheduleExcelPromotion(excelPromotion, opportunityId);
 
-		// Post-commit filesystem operations: back up old PSR/MOM files and promote pending Excel.
+		// Post-commit filesystem operations: back up old PSR/MOM files.
 		for (String relativePath : filesToBackupAfterCommit) {
 			try {
 				if (documentStorageService.exists(opportunityId, relativePath)) {
@@ -436,31 +479,6 @@ return response;
 			}
 		}
 
-		try {
-			byte[] excelBytes = projectScheduleExcelExporter.export(request, opportunityId);
-			String opportunityName = savedSchedule != null && savedSchedule.getOpportunity() != null
-					? savedSchedule.getOpportunity().getOpportunityName()
-					: opportunityRepository.findById(opportunityId)
-							.map(Opportunity::getOpportunityName)
-							.orElse("Work_Schedule");
-
-			String finalRelativePath = promotePendingScheduleExcel(opportunityId, opportunityName, excelBytes);
-			String fileHash = documentStorageService.getFileChecksum(opportunityId, finalRelativePath);
-			java.time.LocalDateTime lastModified = documentStorageService.getLastModified(opportunityId, finalRelativePath);
-
-			transactionTemplate.executeWithoutResult(status -> {
-				ProjectSchedule scheduleToUpdate = projectScheduleRepository.findByOpportunityId(opportunityId).orElse(null);
-				if (scheduleToUpdate != null) {
-					scheduleToUpdate.setFilePath(finalRelativePath);
-					scheduleToUpdate.setFileHash(fileHash);
-					scheduleToUpdate.setFileLastModified(lastModified);
-					projectScheduleRepository.save(scheduleToUpdate);
-				}
-			});
-		} catch (Exception ex) {
-			log.error("Failed promoting Project Schedule Excel file for opportunity {}: {}", opportunityId, ex.getMessage(), ex);
-			throw new ProjectScheduleFailedException("Failed to finalize Project Schedule Excel file.", ex);
-		}
 	}
 
 	public void discardGeneratedSchedule(Long opportunityId) {
@@ -1139,39 +1157,90 @@ return response;
 	    writeBytesAtomically(pendingPath, excelBytes);
 	}
 
-	private String promotePendingScheduleExcel(Long opportunityId, String opportunityName, byte[] excelBytes)
-	        throws IOException {
-	    documentStorageService.getDocumentFolder(opportunityId, SCHEDULE_FOLDER);
-	    String finalFileName = buildFinalScheduleFileName(opportunityName);
+	private void promotePendingScheduleExcel(Long opportunityId, String opportunityName, byte[] excelBytes,
+			ScheduleExcelPromotion promotion) throws IOException {
+		documentStorageService.getDocumentFolder(opportunityId, SCHEDULE_FOLDER);
+		String finalFileName = buildFinalScheduleFileName(opportunityName);
+		promotion.finalPath = documentStorageService.resolveStoredFilePath(
+				opportunityId, SCHEDULE_FOLDER + "/" + finalFileName);
+		promotion.tempPath = documentStorageService.resolveStoredFilePath(
+				opportunityId, SCHEDULE_FOLDER + "/" + TEMP_SCHEDULE_FILENAME);
+		promotion.pendingPath = documentStorageService.resolveStoredFilePath(
+				opportunityId, SCHEDULE_FOLDER + "/" + PENDING_SCHEDULE_FILENAME);
+		promotion.hadFinal = Files.exists(promotion.finalPath);
+		 promotion.hadPending = Files.exists(promotion.pendingPath);
 
-	    Path finalPath = documentStorageService.resolveStoredFilePath(
-	            opportunityId, SCHEDULE_FOLDER + "/" + finalFileName);
-	    Path tempPath = documentStorageService.resolveStoredFilePath(
-	            opportunityId, SCHEDULE_FOLDER + "/" + TEMP_SCHEDULE_FILENAME);
-	    Path pendingPath = documentStorageService.resolveStoredFilePath(
-	            opportunityId, SCHEDULE_FOLDER + "/" + PENDING_SCHEDULE_FILENAME);
+		// Copy before replacement. Moving an open workbook can fail on Windows,
+		// and must never remove the only current final file.
+		if (Files.exists(promotion.finalPath)) {
+			promotion.finalBackup = copyScheduleFileToBackup(opportunityId, promotion.finalPath);
+		}
+		if (Files.exists(promotion.tempPath)) {
+			promotion.tempBackup = copyScheduleFileToBackup(opportunityId, promotion.tempPath);
+		}
 
-	    Path backupFile = null;
-	    if (Files.exists(tempPath)) {
-	        backupFile = documentStorageService.backupExistingFile(opportunityId, tempPath);
-	    } else if (Files.exists(finalPath)) {
-	        backupFile = documentStorageService.backupExistingFile(opportunityId, finalPath);
-	    }
+		try {
+			writeBytesAtomically(promotion.finalPath, excelBytes);
+		} catch (IOException ex) {
+			throw new IOException("Failed to replace Project Schedule Excel at " + promotion.finalPath, ex);
+		}
+		promotion.promoted = true;
+		promotion.relativePath = documentStorageService.toOpportunityRelativePath(opportunityId, promotion.finalPath);
+		promotion.fileHash = documentStorageService.getFileChecksum(opportunityId, promotion.relativePath);
+		promotion.fileLastModified = documentStorageService.getLastModified(opportunityId, promotion.relativePath);
+	}
 
-	    try {
-	        writeBytesAtomically(finalPath, excelBytes);
-	        Files.deleteIfExists(pendingPath);
-	        return documentStorageService.toOpportunityRelativePath(opportunityId, finalPath);
-	    } catch (IOException ex) {
-	        if (backupFile != null && Files.exists(backupFile) && !Files.exists(finalPath)) {
-	            try {
-	                moveFileWithReplace(backupFile, finalPath);
-	            } catch (IOException restoreEx) {
-	                ex.addSuppressed(restoreEx);
-	            }
-	        }
-	        throw ex;
-	    }
+	private Path copyScheduleFileToBackup(Long opportunityId, Path source) throws IOException {
+		Path backupFolder = documentStorageService.getDocumentFolder(opportunityId, "Backup");
+		String fileName = source.getFileName().toString();
+		int extensionIndex = fileName.lastIndexOf('.');
+		String baseName = extensionIndex > 0 ? fileName.substring(0, extensionIndex) : fileName;
+		String extension = extensionIndex > 0 ? fileName.substring(extensionIndex) : "";
+		Path backup = backupFolder.resolve(baseName + "_backup_" + System.currentTimeMillis()
+				+ "_" + UUID.randomUUID().toString().substring(0, 8) + extension);
+		try {
+			return Files.copy(source, backup, StandardCopyOption.COPY_ATTRIBUTES);
+		} catch (IOException ex) {
+			throw new IOException("Failed to copy Project Schedule backup from " + source + " to " + backup, ex);
+		}
+	}
+
+	private void restoreScheduleExcelAfterFailure(ScheduleExcelPromotion promotion, Exception failure) {
+		if (!promotion.promoted || promotion.finalPath == null) return;
+		try {
+			if (promotion.hadFinal && promotion.finalBackup != null && Files.exists(promotion.finalBackup)) {
+				Files.copy(promotion.finalBackup, promotion.finalPath, StandardCopyOption.REPLACE_EXISTING);
+			} else {
+				Files.deleteIfExists(promotion.finalPath);
+			}
+			promotion.promoted = false;
+		} catch (IOException restoreEx) {
+			failure.addSuppressed(restoreEx);
+			log.error("Failed restoring Project Schedule Excel {} after save failure", promotion.finalPath, restoreEx);
+		}
+	}
+
+	private void cleanupScheduleExcelPromotion(ScheduleExcelPromotion promotion, Long opportunityId) {
+		try {
+			if (promotion.tempPath != null) Files.deleteIfExists(promotion.tempPath);
+			if (promotion.pendingPath != null) Files.deleteIfExists(promotion.pendingPath);
+		} catch (IOException ex) {
+			log.warn("Schedule {} saved but a pending/temp Excel file could not be removed: {}", opportunityId, ex.getMessage());
+		}
+	}
+
+	private static final class ScheduleExcelPromotion {
+		private Path finalPath;
+		private Path tempPath;
+		private Path pendingPath;
+		private Path finalBackup;
+		private Path tempBackup;
+		private boolean hadFinal;
+		private boolean hadPending;
+		private boolean promoted;
+		private String relativePath;
+		private String fileHash;
+		private java.time.LocalDateTime fileLastModified;
 	}
 
 	private void writeBytesAtomically(Path destination, byte[] content) throws IOException {
@@ -1259,6 +1328,7 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
             SaveProjectScheduleTaskRequest taskRequest =
                     new SaveProjectScheduleTaskRequest();
 
+            taskRequest.setId(task.getId());
             taskRequest.setSequence(task.getSequence());
             taskRequest.setSprintNumber(task.getSprintNumber());
             taskRequest.setTaskName(task.getTaskName());
@@ -1288,6 +1358,7 @@ private SaveProjectScheduleRequest convertToSaveProjectScheduleRequest(
                     SaveTaskBreakdownRequest breakdownRequest =
                             new SaveTaskBreakdownRequest();
 
+                    breakdownRequest.setId(breakdown.getId());
                     breakdownRequest.setActivityName(
                             breakdown.getActivityName());
                     

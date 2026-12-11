@@ -9,6 +9,8 @@ import com.projectestimation.backend.projectmetrics.model.ProjectMetricsSprint;
 
 public interface ProjectMetricsSprintRepository
         extends JpaRepository<ProjectMetricsSprint, Long> {
+
+	boolean existsByProjectScheduleTask_Id(Long projectScheduleTaskId);
 	
 	@Modifying(flushAutomatically = true)
 	@Query("""
