@@ -242,12 +242,6 @@ class ProjectScheduleSafeWorkflowTest {
         when(projectScheduleRepository.findByOpportunityId(77L)).thenReturn(Optional.empty());
         when(projectScheduleRepository.save(any(ProjectSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
         when(projectScheduleTaskRepository.save(any(ProjectScheduleTask.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(projectStatusReportRepository.findByOpportunityId(77L)).thenReturn(List.of());
-        when(momRepository.existsByOpportunityId(77L)).thenReturn(false);
-        when(momRepository.findByOpportunityIdOrderByMeetingSequenceAsc(77L)).thenReturn(List.of());
-        when(psrPeriodCalculator.calculatePeriods(any(), any())).thenReturn(List.of(
-                new PsrPeriod(1, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10))
-        ));
         when(projectScheduleExcelExporter.export(any(), eq(77L))).thenReturn("SAVED_SCHEDULE".getBytes());
         storageService.replaceFile(77L, "Baseline/PMP", "project_schedule_pending.xlsx", "PENDING_SCHEDULE".getBytes());
 
@@ -290,7 +284,7 @@ class ProjectScheduleSafeWorkflowTest {
         assertTrue(storageService.exists(77L, "Baseline/PMP/SafeScheduleOpp_Project_Schedule.xlsx"));
     }
     @Test
-    void saveShouldPreserveParentIdReplaceChildrenAndBackupTempFileAfterCommit() throws Exception {
+    void saveShouldPreserveParentIdReplaceChildrenAndSupportSecondSave() throws Exception {
         when(opportunityRepository.findById(77L)).thenReturn(Optional.of(opportunity));
         when(estimationAnalysisRepository.findByOpportunityId(77L)).thenReturn(Optional.of(analysis));
 
@@ -313,7 +307,6 @@ class ProjectScheduleSafeWorkflowTest {
         ProjectMetrics pm = new ProjectMetrics();
         pm.setId(333L);
         when(projectMetricsRepository.findByOpportunityId(77L)).thenReturn(Optional.of(pm));
-        when(momRepository.existsByOpportunityId(77L)).thenReturn(true);
         when(projectStatusReportRepository.findByOpportunityId(77L)).thenReturn(List.of());
         when(momRepository.findByOpportunityIdOrderByMeetingSequenceAsc(77L)).thenReturn(List.of());
         when(psrPeriodCalculator.calculatePeriods(any(), any())).thenReturn(List.of(
@@ -325,7 +318,9 @@ class ProjectScheduleSafeWorkflowTest {
         storageService.replaceFile(77L, "Baseline/PMP", "project_schedule_temp.xlsx", originalExcel);
         storageService.replaceFile(77L, "Baseline/PMP", "project_schedule_pending.xlsx", "PENDING_BYTES".getBytes());
 
-        when(projectScheduleExcelExporter.export(any(), eq(77L))).thenReturn("FINAL_SAVED_BYTES".getBytes());
+        when(projectScheduleExcelExporter.export(any(), eq(77L)))
+                .thenReturn("FINAL_SAVED_BYTES".getBytes())
+                .thenReturn("SECOND_SAVE_BYTES".getBytes());
 
         SaveProjectScheduleRequest saveReq = new SaveProjectScheduleRequest();
         saveReq.setProjectStartDate(LocalDate.of(2026, 12, 1));
@@ -348,36 +343,76 @@ class ProjectScheduleSafeWorkflowTest {
         saveReq.setTasks(List.of(taskReq));
 
         service.saveProjectSchedule(77L, saveReq, new User());
+        // A later Save without another Generate must safely replace the existing final workbook.
+        service.saveProjectSchedule(77L, saveReq, new User());
 
         // Parent ProjectSchedule ID preserved
         assertEquals(999L, existing.getId());
-        // Old metrics, PSR, MOM deleted during Save
-        verify(projectMetricsSprintRepository).deleteByProjectMetricsId(333L);
-        verify(projectMetricsRepository).deleteByOpportunityId(77L);
-        verify(projectStatusReportRepository).deleteAll(any());
-        verify(momRepository).deleteAll(any());
-        // Event published for PSR sync & MOM regeneration
-        verify(applicationEventPublisher).publishEvent(any(ProjectScheduleSavedEvent.class));
+        // The first save replaces the staged schedule and clears old dependent data; the second is an update.
+        verify(projectMetricsSprintRepository, times(1)).deleteByProjectMetricsId(333L);
+        verify(projectMetricsRepository, times(1)).deleteByOpportunityId(77L);
+        verify(projectStatusReportRepository, times(1)).deleteAll(any());
+        verify(momRepository, times(1)).deleteAll(any());
+        verify(applicationEventPublisher, times(2)).publishEvent(any(ProjectScheduleSavedEvent.class));
 
-        // Temp moved to Backup, pending removed, final Excel written
+        // Temp is retained in Backup; staging files are removed after the second save.
         assertFalse(storageService.exists(77L, "Baseline/PMP/project_schedule_temp.xlsx"));
         assertFalse(storageService.exists(77L, "Baseline/PMP/project_schedule_pending.xlsx"));
-        assertArrayEquals("FINAL_SAVED_BYTES".getBytes(),
+        assertArrayEquals("SECOND_SAVE_BYTES".getBytes(),
                 storageService.readFile(77L, "Baseline/PMP/SafeScheduleOpp_Project_Schedule.xlsx"));
 
         Path backupFolder = storageService.getDocumentFolder(77L, "Backup");
+        List<String> backupNames;
         try (Stream<Path> backups = Files.list(backupFolder)) {
-            assertEquals(1, backups.filter(p -> p.getFileName().toString().startsWith("project_schedule_temp_backup_")).count());
+            backupNames = backups.map(p -> p.getFileName().toString()).toList();
         }
+        assertEquals(1, backupNames.stream().filter(name -> name.startsWith("project_schedule_temp_backup_")).count());
+        assertEquals(1, backupNames.stream().filter(name -> name.startsWith("SafeScheduleOpp_Project_Schedule_backup_")).count());
     }
 
     @Test
-    void saveFailureInDbShouldNotMoveTempFileToBackup() throws Exception {
+    void repeatedUpdatePreservesScheduleAndGeneratedDocuments() throws Exception {
+        when(opportunityRepository.findById(77L)).thenReturn(Optional.of(opportunity));
+        when(estimationAnalysisRepository.findByOpportunityId(77L)).thenReturn(Optional.of(analysis));
+        ProjectSchedule existing = new ProjectSchedule();
+        existing.setId(900L);
+        existing.setOpportunity(opportunity);
+        existing.setTasks(new ArrayList<>());
+        when(projectScheduleRepository.findByOpportunityId(77L)).thenReturn(Optional.of(existing));
+        when(projectScheduleRepository.save(any(ProjectSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(projectScheduleExcelExporter.export(any(), eq(77L)))
+                .thenReturn("UPDATE_1".getBytes()).thenReturn("UPDATE_2".getBytes());
+        storageService.replaceFile(77L, "Baseline/PMP", "SafeScheduleOpp_Project_Schedule.xlsx", "EXISTING".getBytes());
+
+        SaveProjectScheduleRequest request = new SaveProjectScheduleRequest();
+        request.setProjectStartDate(LocalDate.of(2026, 12, 1));
+        request.setProjectEndDate(LocalDate.of(2026, 12, 10));
+        request.setTasks(List.of());
+
+        service.saveProjectSchedule(77L, request, new User());
+        service.saveProjectSchedule(77L, request, new User());
+
+        assertEquals(900L, existing.getId());
+        verify(projectScheduleRepository, times(6)).save(existing);
+        verify(projectMetricsRepository, never()).deleteByOpportunityId(77L);
+        verify(projectMetricsSprintRepository, never()).deleteByProjectMetricsId(anyLong());
+        verify(projectStatusReportRepository, never()).deleteAll(any());
+        verify(momRepository, never()).deleteAll(any());
+        verify(psrService, never()).synchronizePsrs(anyLong(), anySet());
+        verify(applicationEventPublisher, times(2)).publishEvent(
+                any(ProjectScheduleSavedEvent.class));
+        assertArrayEquals("UPDATE_2".getBytes(),
+                storageService.readFile(77L, "Baseline/PMP/SafeScheduleOpp_Project_Schedule.xlsx"));
+    }
+    @Test
+    void saveFailureInDbShouldRestoreExcelAndKeepTempForRetry() throws Exception {
         when(opportunityRepository.findById(77L)).thenReturn(Optional.of(opportunity));
         when(estimationAnalysisRepository.findByOpportunityId(77L)).thenThrow(new RuntimeException("DB failure"));
 
         byte[] originalExcel = "ORIGINAL_EXCEL_BYTES".getBytes();
         storageService.replaceFile(77L, "Baseline/PMP", "project_schedule_temp.xlsx", originalExcel);
+
+        when(projectScheduleExcelExporter.export(any(), eq(77L))).thenReturn("NEW_EXCEL".getBytes());
 
         SaveProjectScheduleRequest saveReq = new SaveProjectScheduleRequest();
         saveReq.setProjectStartDate(LocalDate.of(2026, 12, 1));
@@ -386,24 +421,19 @@ class ProjectScheduleSafeWorkflowTest {
 
         assertThrows(RuntimeException.class, () -> service.saveProjectSchedule(77L, saveReq, new User()));
         assertTrue(storageService.exists(77L, "Baseline/PMP/project_schedule_temp.xlsx"));
+        assertFalse(storageService.exists(77L, "Baseline/PMP/SafeScheduleOpp_Project_Schedule.xlsx"));
+        verify(applicationEventPublisher, never()).publishEvent(any(ProjectScheduleSavedEvent.class));
     }
 
     @Test
-    void excelPromotionFailureShouldRestoreOriginalFile() throws Exception {
+    void failedExcelPromotionLeavesDatabaseAndStagedFilesUntouched() throws Exception {
         when(opportunityRepository.findById(77L)).thenReturn(Optional.of(opportunity));
-        when(estimationAnalysisRepository.findByOpportunityId(77L)).thenReturn(Optional.of(analysis));
-        when(projectScheduleRepository.findByOpportunityId(77L)).thenReturn(Optional.empty());
-        when(projectScheduleRepository.save(any(ProjectSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(projectMetricsRepository.findByOpportunityId(77L)).thenReturn(Optional.empty());
-        when(momRepository.existsByOpportunityId(77L)).thenReturn(false);
-        when(projectStatusReportRepository.findByOpportunityId(77L)).thenReturn(List.of());
-        when(momRepository.findByOpportunityIdOrderByMeetingSequenceAsc(77L)).thenReturn(List.of());
-        when(psrPeriodCalculator.calculatePeriods(any(), any())).thenReturn(List.of());
 
         byte[] originalExcel = "ORIGINAL_EXCEL_BYTES".getBytes();
         storageService.replaceFile(77L, "Baseline/PMP", "project_schedule_temp.xlsx", originalExcel);
+        storageService.replaceFile(77L, "Baseline/PMP", "project_schedule_pending.xlsx", "PENDING_BYTES".getBytes());
 
-        // Returning empty byte[] triggers IOException in writeBytesAtomically -> should restore backup to finalPath!
+        // Empty export forces the promotion write to fail before the DB transaction begins.
         when(projectScheduleExcelExporter.export(any(), eq(77L))).thenReturn(new byte[0]);
 
         SaveProjectScheduleRequest saveReq = new SaveProjectScheduleRequest();
@@ -413,6 +443,11 @@ class ProjectScheduleSafeWorkflowTest {
 
         assertThrows(ProjectScheduleFailedException.class, () -> service.saveProjectSchedule(77L, saveReq, new User()));
         assertArrayEquals(originalExcel,
-                storageService.readFile(77L, "Baseline/PMP/SafeScheduleOpp_Project_Schedule.xlsx"));
+                storageService.readFile(77L, "Baseline/PMP/project_schedule_temp.xlsx"));
+        assertTrue(storageService.exists(77L, "Baseline/PMP/project_schedule_pending.xlsx"));
+        assertFalse(storageService.exists(77L, "Baseline/PMP/SafeScheduleOpp_Project_Schedule.xlsx"));
+        verify(projectScheduleRepository, never()).save(any(ProjectSchedule.class));
+        verify(projectStatusReportRepository, never()).deleteAll(any());
+        verify(applicationEventPublisher, never()).publishEvent(any(ProjectScheduleSavedEvent.class));
     }
 }
