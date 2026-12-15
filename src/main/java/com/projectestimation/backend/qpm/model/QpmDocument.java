@@ -12,8 +12,9 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
@@ -24,7 +25,13 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
-@Table(name = "qpm_documents")
+@Table(
+        name = "qpm_documents",
+        indexes = {
+                @Index(name = "idx_qpm_documents_opportunity_id", columnList = "opportunity_id"),
+                @Index(name = "idx_qpm_documents_opp_generated", columnList = "opportunity_id, generated_at")
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -36,9 +43,21 @@ public class QpmDocument {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "opportunity_id", nullable = false, unique = true)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "opportunity_id", nullable = false)
     private Opportunity opportunity;
+
+    @Column(name = "document_sequence")
+    private Integer documentSequence;
+
+    @Column(name = "document_name", length = 255)
+    private String documentName;
+
+    @Column(name = "start_sprint")
+    private Integer startSprint;
+
+    @Column(name = "end_sprint")
+    private Integer endSprint;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)

@@ -1,6 +1,7 @@
 package com.projectestimation.backend.qpm.controller;
 
 import java.io.IOException;
+import java.util.List;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -37,6 +38,40 @@ public class QpmController {
 
         return ResponseEntity.ok(
                 ApiResponse.success("QPM workbook generated successfully", response));
+    }
+
+    @GetMapping("/list")
+    public ResponseEntity<ApiResponse<List<QpmGenerationResponse>>> listQpms(
+            @PathVariable Long opportunityId) {
+
+        List<QpmGenerationResponse> response = qpmService.listQpms(opportunityId);
+        return ResponseEntity.ok(
+                ApiResponse.success("QPM documents retrieved successfully", response));
+    }
+
+    @GetMapping("/{qpmId}")
+    public ResponseEntity<ApiResponse<QpmGenerationResponse>> getQpmById(
+            @PathVariable Long opportunityId,
+            @PathVariable Long qpmId) {
+
+        QpmGenerationResponse response = qpmService.getQpmById(opportunityId, qpmId);
+        return ResponseEntity.ok(
+                ApiResponse.success("QPM document retrieved successfully", response));
+    }
+
+    @GetMapping("/{qpmId}/download")
+    public ResponseEntity<byte[]> downloadQpmById(
+            @PathVariable Long opportunityId,
+            @PathVariable Long qpmId) throws IOException {
+
+        byte[] excelBytes = qpmService.downloadQpmById(opportunityId, qpmId);
+        String fileName = qpmService.getQpmDownloadFileName(opportunityId, qpmId);
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(excelBytes);
     }
 
     @GetMapping

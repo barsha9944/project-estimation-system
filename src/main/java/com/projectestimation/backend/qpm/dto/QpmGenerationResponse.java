@@ -16,8 +16,13 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class QpmGenerationResponse {
 
+    private Long id;
     private Long opportunityId;
     private String opportunityName;
+    private Integer documentSequence;
+    private String documentName;
+    private Integer startSprint;
+    private Integer endSprint;
     private QpmStatus status;
     private String fileName;
     private String filePath;
