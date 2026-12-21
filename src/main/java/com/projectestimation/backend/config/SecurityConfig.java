@@ -6,6 +6,7 @@ import com.projectestimation.backend.security.handler.RestAuthenticationEntryPoi
 import com.projectestimation.backend.security.filter.JwtAuthenticationFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -69,6 +70,12 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/opportunities/*/proposal/download",
+                                "/api/v1/opportunities/*/proposal/*/download")
+                        .authenticated()
+                        .requestMatchers("/api/v1/opportunities/*/local-sync/**")
+                        .authenticated()
                         .requestMatchers(
                                 "/api/v1/auth/**",
                                 "/api/v1/estimates/**",

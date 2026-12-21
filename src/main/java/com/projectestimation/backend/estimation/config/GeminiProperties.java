@@ -6,8 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class GeminiProperties {
 
 
-    private static String apiKey = "AQ.Ab8RN6JguR0QBl_SpNnH9lfDgMV9x8VxSjsdSw5kQn9Vdhr63Q"; //put your gemini key here and never push it to git
-
+//    private static String apiKey = "AQ.Ab8RN6KVePixlJlOSUDsZ1UIAtZvbCi-dQdH9Aoj0UEDWTz9UQ"; //put your gemini key here and never push it to git
+    private static String apiKey = "AQ.Ab8RN6LyCt2seFlEWNxIvlb4XR9Cvv47JWi2_CvlVtkSQviHNg";
+    
     private String baseUrl = "https://generativelanguage.googleapis.com/v1beta";
     private String model = "gemini-3.1-flash-lite";
     private int timeoutMs = 120_000;
