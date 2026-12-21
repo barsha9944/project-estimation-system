@@ -1,5 +1,6 @@
 package com.projectestimation.backend.projectmetrics.repository;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,19 +13,28 @@ import com.projectestimation.backend.projectmetrics.model.ProjectMetrics;
 public interface ProjectMetricsRepository
         extends JpaRepository<ProjectMetrics, Long> {
 
-    Optional<ProjectMetrics> findByOpportunityId(Long opportunityId);
+    @Query("SELECT pm FROM ProjectMetrics pm WHERE pm.opportunity.id = :opportunityId AND (pm.recordStatus = 'ACTIVE' OR pm.recordStatus IS NULL) ORDER BY pm.id DESC LIMIT 1")
+    Optional<ProjectMetrics> findByOpportunityId(@Param("opportunityId") Long opportunityId);
+
+    @Query("SELECT pm FROM ProjectMetrics pm WHERE pm.opportunity.id = :opportunityId AND (pm.recordStatus = 'ACTIVE' OR pm.recordStatus IS NULL) ORDER BY pm.id DESC")
+    List<ProjectMetrics> findAllActiveByOpportunityId(@Param("opportunityId") Long opportunityId);
+
+    @Query("SELECT pm FROM ProjectMetrics pm WHERE pm.opportunity.id = :opportunityId ORDER BY COALESCE(pm.versionNumber, 1) DESC, pm.id DESC")
+    List<ProjectMetrics> findHistoryByOpportunityId(@Param("opportunityId") Long opportunityId);
 
     @Query("""
         SELECT DISTINCT pm
         FROM ProjectMetrics pm
         LEFT JOIN FETCH pm.sprints
         WHERE pm.opportunity.id = :opportunityId
+          AND (pm.recordStatus = 'ACTIVE' OR pm.recordStatus IS NULL)
     """)
     Optional<ProjectMetrics> findByOpportunityIdWithSprints(
             @Param("opportunityId") Long opportunityId
     );
     
-    boolean existsByOpportunityId(Long opportunityId);
+    @Query("SELECT COUNT(pm) > 0 FROM ProjectMetrics pm WHERE pm.opportunity.id = :opportunityId AND (pm.recordStatus = 'ACTIVE' OR pm.recordStatus IS NULL)")
+    boolean existsByOpportunityId(@Param("opportunityId") Long opportunityId);
     
     @Query("""
     	    SELECT o.opportunityName

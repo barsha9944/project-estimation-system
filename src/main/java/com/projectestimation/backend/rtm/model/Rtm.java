@@ -9,7 +9,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -30,11 +30,10 @@ public class Rtm {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @OneToOne(fetch = FetchType.LAZY)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "opportunity_id",
-            nullable = false,
-            unique = true
+            nullable = false
     )
     private Opportunity opportunity;
 
@@ -49,4 +48,12 @@ public class Rtm {
 
     @Column(name = "file_last_modified")
     private java.time.LocalDateTime fileLastModified;
+
+    @Column(name = "record_status", length = 20)
+    @Builder.Default
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    @Builder.Default
+    private Integer versionNumber = 1;
 }

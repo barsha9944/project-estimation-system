@@ -42,7 +42,8 @@ public class OpportunityDocumentUploadController {
             @RequestParam("module") String module,
             @RequestPart("file") MultipartFile file) {
         DocumentUploadResponse response = uploadService.uploadDocument(opportunityId, module, file);
-        HttpStatus status = "UPDATED_EXISTING".equals(response.operation()) ? HttpStatus.OK : HttpStatus.CREATED;
+        HttpStatus status = ("UPDATED_EXISTING".equals(response.operation())
+                || "REPLACED_WITH_NEW_VERSION".equals(response.operation())) ? HttpStatus.OK : HttpStatus.CREATED;
         return ResponseEntity.status(status)
                 .body(ApiResponse.success(response.message(), response));
     }
@@ -53,6 +54,14 @@ public class OpportunityDocumentUploadController {
             @RequestParam("module") String module) {
         CurrentDocumentInfoDto info = uploadService.getCurrentDocumentInfo(opportunityId, module);
         return ResponseEntity.ok(ApiResponse.success("Current document metadata retrieved successfully", info));
+    }
+
+    @GetMapping("/history")
+    public ResponseEntity<ApiResponse<List<DocumentVersionHistoryDto>>> getDocumentHistory(
+            @PathVariable Long opportunityId,
+            @RequestParam("module") String module) {
+        List<DocumentVersionHistoryDto> history = uploadService.getDocumentHistory(opportunityId, module);
+        return ResponseEntity.ok(ApiResponse.success("Document version history retrieved successfully", history));
     }
 
     @GetMapping("/current/file")

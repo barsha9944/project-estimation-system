@@ -4,13 +4,7 @@ import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(
-    name = "pmp_reviews",
-    uniqueConstraints = @UniqueConstraint(
-        name = "uk_pmp_review_opportunity",
-        columnNames = "opportunity_id"
-    )
-)
+@Table(name = "pmp_reviews")
 public class PmpReview {
 
     @Id
@@ -34,6 +28,18 @@ public class PmpReview {
 
     @Column(name = "last_error", length = 2000)
     private String lastError;
+
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
+
+    @Column(name = "document_record_id")
+    private Long documentRecordId;
+
+    @Column(name = "document_version")
+    private Integer documentVersion;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -82,4 +88,16 @@ public class PmpReview {
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
+
+    public String getRecordStatus() { return recordStatus; }
+    public void setRecordStatus(String value) { recordStatus = value; }
+
+    public Integer getVersionNumber() { return versionNumber; }
+    public void setVersionNumber(Integer value) { versionNumber = value; }
+
+    public Long getDocumentRecordId() { return documentRecordId; }
+    public void setDocumentRecordId(Long value) { documentRecordId = value; }
+
+    public Integer getDocumentVersion() { return documentVersion; }
+    public void setDocumentVersion(Integer value) { documentVersion = value; }
 }

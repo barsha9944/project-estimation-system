@@ -33,6 +33,21 @@ public class PmpReviewDocument {
     @Column(nullable = false)
     private int attempts = 0;
 
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
+
+    @Column(name = "document_record_id")
+    private Long documentRecordId;
+
+    @Column(name = "document_version")
+    private Integer documentVersion;
+
+    @Column(name = "original_file_name", length = 500)
+    private String originalFileName;
+
     public Long getId() { return id; }
 
     public PmpReview getReview() { return review; }
@@ -64,4 +79,19 @@ public class PmpReviewDocument {
 
     public int getAttempts() { return attempts; }
     public void setAttempts(int value) { attempts = value; }
+
+    public String getRecordStatus() { return recordStatus; }
+    public void setRecordStatus(String value) { recordStatus = value; }
+
+    public Integer getVersionNumber() { return versionNumber; }
+    public void setVersionNumber(Integer value) { versionNumber = value; }
+
+    public Long getDocumentRecordId() { return documentRecordId; }
+    public void setDocumentRecordId(Long value) { documentRecordId = value; }
+
+    public Integer getDocumentVersion() { return documentVersion; }
+    public void setDocumentVersion(Integer value) { documentVersion = value; }
+
+    public String getOriginalFileName() { return originalFileName; }
+    public void setOriginalFileName(String value) { originalFileName = value; }
 }

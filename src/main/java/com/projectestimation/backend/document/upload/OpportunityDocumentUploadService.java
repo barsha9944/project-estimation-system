@@ -45,6 +45,8 @@ import com.projectestimation.backend.common.sync.DocumentChangeEvent;
 import com.projectestimation.backend.common.sync.DocumentSyncService;
 import com.projectestimation.backend.dar.model.Dar;
 import com.projectestimation.backend.dar.repository.DarRepository;
+import com.projectestimation.backend.dar.review.entity.DarReview;
+import com.projectestimation.backend.dar.review.repository.DarReviewRepository;
 import com.projectestimation.backend.estimation.model.EstimationAnalysis;
 import com.projectestimation.backend.estimation.repository.EstimationAnalysisRepository;
 import com.projectestimation.backend.mom.model.Mom;
@@ -53,6 +55,10 @@ import com.projectestimation.backend.opportunity.model.Opportunity;
 import com.projectestimation.backend.opportunity.repository.OpportunityRepository;
 import com.projectestimation.backend.pmp.model.Pmp;
 import com.projectestimation.backend.pmp.repository.PmpRepository;
+import com.projectestimation.backend.pmp.review.entity.PmpReview;
+import com.projectestimation.backend.pmp.review.entity.PmpReviewDocument;
+import com.projectestimation.backend.pmp.review.repository.PmpReviewDocumentRepository;
+import com.projectestimation.backend.pmp.review.repository.PmpReviewRepository;
 import com.projectestimation.backend.projectmetrics.model.ProjectMetrics;
 import com.projectestimation.backend.projectmetrics.repository.ProjectMetricsRepository;
 import com.projectestimation.backend.projectschedule.model.ProjectSchedule;
@@ -66,8 +72,10 @@ import com.projectestimation.backend.qpm.model.QpmStatus;
 import com.projectestimation.backend.qpm.repository.QpmDocumentRepository;
 import com.projectestimation.backend.review.model.DocumentReview;
 import com.projectestimation.backend.review.model.DocumentReviewType;
+import com.projectestimation.backend.review.model.DocumentReviewVersion;
 import com.projectestimation.backend.review.model.ReviewStatus;
 import com.projectestimation.backend.review.repository.DocumentReviewRepository;
+import com.projectestimation.backend.review.repository.DocumentReviewVersionRepository;
 import com.projectestimation.backend.rtm.model.Rtm;
 import com.projectestimation.backend.rtm.repository.RtmRepository;
 import com.projectestimation.backend.sdd.model.Sdd;
@@ -122,6 +130,10 @@ public class OpportunityDocumentUploadService {
     private final QpmDocumentRepository qpmDocumentRepository;
     private final CarAnalysisRepository carAnalysisRepository;
     private final ProposalRepository proposalRepository;
+    private final PmpReviewRepository pmpReviewRepository;
+    private final PmpReviewDocumentRepository pmpReviewDocumentRepository;
+    private final DarReviewRepository darReviewRepository;
+    private final DocumentReviewVersionRepository documentReviewVersionRepository;
 
     @Autowired
     public OpportunityDocumentUploadService(
@@ -144,7 +156,11 @@ public class OpportunityDocumentUploadService {
             ProjectStatusReportRepository projectStatusReportRepository,
             QpmDocumentRepository qpmDocumentRepository,
             CarAnalysisRepository carAnalysisRepository,
-            ProposalRepository proposalRepository) {
+            ProposalRepository proposalRepository,
+            PmpReviewRepository pmpReviewRepository,
+            PmpReviewDocumentRepository pmpReviewDocumentRepository,
+            DarReviewRepository darReviewRepository,
+            DocumentReviewVersionRepository documentReviewVersionRepository) {
         this.opportunityRepository = opportunityRepository;
         this.documentStorageService = documentStorageService;
         this.documentSyncService = documentSyncService;
@@ -165,6 +181,10 @@ public class OpportunityDocumentUploadService {
         this.qpmDocumentRepository = qpmDocumentRepository;
         this.carAnalysisRepository = carAnalysisRepository;
         this.proposalRepository = proposalRepository;
+        this.pmpReviewRepository = pmpReviewRepository;
+        this.pmpReviewDocumentRepository = pmpReviewDocumentRepository;
+        this.darReviewRepository = darReviewRepository;
+        this.documentReviewVersionRepository = documentReviewVersionRepository;
     }
 
     public List<DocumentModuleOptionDto> getSupportedModules() {
@@ -627,167 +647,293 @@ public class OpportunityDocumentUploadService {
 
         switch (module) {
             case SRS -> {
-                Optional<Srs> existing = srsRepository.findByOpportunityId(oppId);
-                Srs entity = existing.orElseGet(() -> Srs.builder().opportunity(opportunity).build());
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setSrsData(null);
-                entity.setFileLastModified(now);
-                Srs saved = srsRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                List<Srs> activeList = srsRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = srsRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(s -> s.getVersionNumber() != null ? s.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (Srs old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    srsRepository.save(old);
+                }
+                Srs created = Srs.builder()
+                        .opportunity(opportunity)
+                        .filePath(relativePath)
+                        .fileHash(fileHash)
+                        .fileLastModified(now)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .build();
+                Srs saved = srsRepository.save(created);
+                deactivateDocumentReviews(oppId, DocumentReviewType.SRS);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case SDD -> {
-                Optional<Sdd> existing = sddRepository.findByOpportunityId(oppId);
-                Sdd entity = existing.orElseGet(() -> Sdd.builder().opportunity(opportunity).build());
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setSddData(null);
-                entity.setFileLastModified(now);
-                Sdd saved = sddRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                List<Sdd> activeList = sddRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = sddRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(s -> s.getVersionNumber() != null ? s.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (Sdd old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    sddRepository.save(old);
+                }
+                Sdd created = Sdd.builder()
+                        .opportunity(opportunity)
+                        .filePath(relativePath)
+                        .fileHash(fileHash)
+                        .fileLastModified(now)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .build();
+                Sdd saved = sddRepository.save(created);
+                deactivateDocumentReviews(oppId, DocumentReviewType.SDD);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case PMP -> {
-                Optional<Pmp> existing = pmpRepository.findByOpportunityId(oppId);
-                Pmp entity = existing.orElseGet(() -> Pmp.builder().opportunity(opportunity).build());
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setPmpData(null);
-                entity.setFileLastModified(now);
-                Pmp saved = pmpRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                List<Pmp> activeList = pmpRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = pmpRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(p -> p.getVersionNumber() != null ? p.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (Pmp old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    pmpRepository.save(old);
+                }
+                Pmp created = Pmp.builder()
+                        .opportunity(opportunity)
+                        .filePath(relativePath)
+                        .fileHash(fileHash)
+                        .fileLastModified(now)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .build();
+                Pmp saved = pmpRepository.save(created);
+                deactivatePmpReviews(oppId);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case RTM -> {
-                Optional<Rtm> existing = rtmRepository.findByOpportunityId(oppId);
-                Rtm entity = existing.orElseGet(() -> Rtm.builder().opportunity(opportunity).build());
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setRtmData(null);
-                entity.setFileLastModified(now);
-                Rtm saved = rtmRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                List<Rtm> activeList = rtmRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = rtmRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(r -> r.getVersionNumber() != null ? r.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (Rtm old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    rtmRepository.save(old);
+                }
+                Rtm created = Rtm.builder()
+                        .opportunity(opportunity)
+                        .filePath(relativePath)
+                        .fileHash(fileHash)
+                        .fileLastModified(now)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .build();
+                Rtm saved = rtmRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case DAR -> {
-                Optional<Dar> existing = darRepository.findByOpportunityId(oppId);
-                Dar entity = existing.orElseGet(() -> {
-                    Dar d = new Dar();
-                    d.setOpportunityId(oppId);
-                    d.setProjectPhase("Uploaded");
-                    d.setMeetingDate(LocalDate.now());
-                    d.setMeetingName("Uploaded DAR: " + originalFileName);
-                    return d;
-                });
-                entity.setDocumentName(storedFileName);
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setFileLastModified(now);
-                if (extractedDocxContent != null && !extractedDocxContent.isBlank()) {
-                    entity.setDarContent(extractedDocxContent);
+                List<Dar> activeList = darRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = darRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(d -> d.getVersionNumber() != null ? d.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (Dar old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    darRepository.save(old);
                 }
-                Dar saved = darRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                Dar created = new Dar();
+                created.setOpportunityId(oppId);
+                created.setProjectPhase("Uploaded");
+                created.setMeetingDate(LocalDate.now());
+                created.setMeetingName("Uploaded DAR: " + originalFileName);
+                created.setDocumentName(storedFileName);
+                created.setFilePath(relativePath);
+                created.setFileHash(fileHash);
+                created.setFileLastModified(now);
+                created.setRecordStatus("ACTIVE");
+                created.setVersionNumber(nextVer);
+                if (extractedDocxContent != null && !extractedDocxContent.isBlank()) {
+                    created.setDarContent(extractedDocxContent);
+                }
+                Dar saved = darRepository.save(created);
+                deactivateDarReviews(oppId);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case PROJECT_SCHEDULE -> {
-                Optional<ProjectSchedule> existing = projectScheduleRepository.findByOpportunityId(oppId);
-                ProjectSchedule entity;
-                if (existing.isPresent()) {
-                    entity = existing.get();
-                } else {
-                    EstimationAnalysis estimation = estimationAnalysisRepository.findByOpportunityId(oppId)
-                            .orElseThrow(() -> new BadRequestException(
-                                    "An Estimation Analysis record must exist before creating an initial Project Schedule record."));
-                    entity = new ProjectSchedule();
-                    entity.setOpportunity(opportunity);
-                    entity.setEstimationAnalysis(estimation);
+                List<ProjectSchedule> activeList = projectScheduleRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = projectScheduleRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(ps -> ps.getVersionNumber() != null ? ps.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                ProjectSchedule prev = activeList.isEmpty() ? null : activeList.get(0);
+                EstimationAnalysis estimation = prev != null && prev.getEstimationAnalysis() != null
+                        ? prev.getEstimationAnalysis()
+                        : estimationAnalysisRepository.findByOpportunityId(oppId)
+                                .orElseThrow(() -> new BadRequestException(
+                                        "An Estimation Analysis record must exist before creating an initial Project Schedule record."));
+                for (ProjectSchedule old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    projectScheduleRepository.save(old);
                 }
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setFileLastModified(now);
-                ProjectSchedule saved = projectScheduleRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                ProjectSchedule created = new ProjectSchedule();
+                created.setOpportunity(opportunity);
+                created.setEstimationAnalysis(estimation);
+                if (prev != null) {
+                    created.setProjectStartDate(prev.getProjectStartDate());
+                    created.setProjectEndDate(prev.getProjectEndDate());
+                    created.setTeamSize(prev.getTeamSize());
+                    created.setWorkingDaysPerWeek(prev.getWorkingDaysPerWeek());
+                    created.setWorkingHoursPerDay(prev.getWorkingHoursPerDay());
+                    created.setBufferPercentage(prev.getBufferPercentage());
+                    created.setEstimatedHours(prev.getEstimatedHours());
+                }
+                created.setFilePath(relativePath);
+                created.setFileHash(fileHash);
+                created.setFileLastModified(now);
+                created.setRecordStatus("ACTIVE");
+                created.setVersionNumber(nextVer);
+                ProjectSchedule saved = projectScheduleRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case PROJECT_METRICS -> {
-                Optional<ProjectMetrics> existing = projectMetricsRepository.findByOpportunityId(oppId);
-                ProjectMetrics entity = existing.orElseGet(() -> {
-                    ProjectMetrics pm = new ProjectMetrics();
-                    pm.setOpportunity(opportunity);
-                    pm.setProjectName(opportunity.getOpportunityName());
-                    return pm;
-                });
-                entity.setFilePath(relativePath);
-                entity.setFileHash(null);
-                entity.setFileLastModified(now);
-                ProjectMetrics saved = projectMetricsRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                List<ProjectMetrics> activeList = projectMetricsRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = projectMetricsRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(pm -> pm.getVersionNumber() != null ? pm.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (ProjectMetrics old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    projectMetricsRepository.save(old);
+                }
+                ProjectMetrics created = new ProjectMetrics();
+                created.setOpportunity(opportunity);
+                created.setProjectName(opportunity.getOpportunityName());
+                created.setFilePath(relativePath);
+                created.setFileHash(fileHash);
+                created.setFileLastModified(now);
+                created.setRecordStatus("ACTIVE");
+                created.setVersionNumber(nextVer);
+                ProjectMetrics saved = projectMetricsRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case ESTIMATION -> {
-                Optional<EstimationAnalysis> existing = estimationAnalysisRepository.findByOpportunityId(oppId);
-                EstimationAnalysis entity = existing.orElseGet(() -> {
-                    EstimationAnalysis ea = new EstimationAnalysis();
-                    ea.setOpportunity(opportunity);
-                    ea.setCreatedAt(now);
-                    return ea;
-                });
-                entity.setFilePath(relativePath);
-                entity.setFileName(storedFileName);
-                entity.setFileHash(null);
-                entity.setFileLastModified(now);
-                entity.setUpdatedAt(now);
-                EstimationAnalysis saved = estimationAnalysisRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                List<EstimationAnalysis> activeList = estimationAnalysisRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = estimationAnalysisRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(e -> e.getVersionNumber() != null ? e.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                EstimationAnalysis prev = activeList.isEmpty() ? null : activeList.get(0);
+                for (EstimationAnalysis old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    estimationAnalysisRepository.save(old);
+                }
+                EstimationAnalysis created = new EstimationAnalysis();
+                created.setOpportunity(opportunity);
+                if (prev != null) {
+                    created.setActorWeight(prev.getActorWeight());
+                    created.setUucp(prev.getUucp());
+                    created.setTcf(prev.getTcf());
+                    created.setEf(prev.getEf());
+                    created.setUcp(prev.getUcp());
+                    created.setHoursOfEffort(prev.getHoursOfEffort());
+                    created.setCurrency(prev.getCurrency());
+                    created.setHourlyRate(prev.getHourlyRate());
+                    created.setProjectPrice(prev.getProjectPrice());
+                    created.setBenchmarkProductivityRatio(prev.getBenchmarkProductivityRatio());
+                }
+                created.setCreatedAt(now);
+                created.setUpdatedAt(now);
+                created.setFilePath(relativePath);
+                created.setFileName(storedFileName);
+                created.setFileHash(fileHash);
+                created.setFileLastModified(now);
+                created.setRecordStatus("ACTIVE");
+                created.setVersionNumber(nextVer);
+                EstimationAnalysis saved = estimationAnalysisRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case TEAM_ORGANIZATION -> {
-                Optional<ProjectTeamOrganization> existing = projectTeamOrganizationRepository.findByOpportunityId(oppId);
-                ProjectTeamOrganization entity = existing.orElseGet(() -> ProjectTeamOrganization.builder()
+                List<ProjectTeamOrganization> activeList = projectTeamOrganizationRepository.findAllActiveByOpportunityId(oppId);
+                int nextVer = projectTeamOrganizationRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(t -> t.getVersionNumber() != null ? t.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeList.isEmpty();
+                for (ProjectTeamOrganization old : activeList) {
+                    old.setRecordStatus("INACTIVE");
+                    projectTeamOrganizationRepository.save(old);
+                }
+                ProjectTeamOrganization created = ProjectTeamOrganization.builder()
                         .opportunityId(oppId)
-                        .build());
-                entity.setFileName(storedFileName);
-                entity.setFilePath(relativePath);
-                entity.setFileType(extension);
-                entity.setFileHash(fileHash);
-                entity.setFileLastModified(now);
-                ProjectTeamOrganization saved = projectTeamOrganizationRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                        .fileName(storedFileName)
+                        .filePath(relativePath)
+                        .fileType(extension)
+                        .fileHash(fileHash)
+                        .fileLastModified(now)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .build();
+                ProjectTeamOrganization saved = projectTeamOrganizationRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case TEST_CASES -> {
-                List<TestCase> existingCases = testCaseRepository.findByOpportunityId(oppId);
-                if (existingCases.isEmpty()) {
-                    TestCase initial = TestCase.builder()
-                            .opportunity(opportunity)
-                            .reqId("UPLOADED")
-                            .testCaseId("TC_UPLOADED_1")
-                            .testCaseName(originalFileName)
-                            .testCaseDescription("Uploaded Test Cases workbook: " + originalFileName)
-                            .filePath(relativePath)
-                            .fileHash(null)
-                            .fileLastModified(now)
-                            .build();
-                    TestCase saved = testCaseRepository.save(initial);
-                    return new PersistenceOutcome(saved.getId(), "CREATED_INITIAL");
+                List<TestCase> existingActive = testCaseRepository.findByOpportunityId(oppId);
+                int nextVer = testCaseRepository.findHistoryByOpportunityId(oppId).stream()
+                        .mapToInt(tc -> tc.getVersionNumber() != null ? tc.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !existingActive.isEmpty();
+                for (TestCase old : existingActive) {
+                    old.setRecordStatus("INACTIVE");
                 }
-                for (TestCase tc : existingCases) {
-                    tc.setFilePath(relativePath);
-                    tc.setFileHash(null);
-                    tc.setFileLastModified(now);
+                if (hadActive) {
+                    testCaseRepository.saveAll(existingActive);
                 }
-                testCaseRepository.saveAll(existingCases);
-                return new PersistenceOutcome(existingCases.get(0).getId(), "UPDATED_EXISTING");
+                TestCase created = TestCase.builder()
+                        .opportunity(opportunity)
+                        .reqId("UPLOADED")
+                        .testCaseId("TC_UPLOADED_V" + nextVer)
+                        .testCaseName(originalFileName)
+                        .testCaseDescription("Uploaded Test Cases workbook: " + originalFileName)
+                        .filePath(relativePath)
+                        .fileHash(fileHash)
+                        .fileLastModified(now)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .build();
+                TestCase saved = testCaseRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case REVIEW -> {
-                List<DocumentReview> existingReviews = documentReviewRepository.findByOpportunityId(oppId);
-                Optional<DocumentReview> existing = existingReviews.stream().findFirst();
-                DocumentReview entity = existing.orElseGet(() -> DocumentReview.builder()
+                List<DocumentReview> activeReviews = documentReviewRepository
+                        .findAllActiveByOpportunityIdAndDocumentType(oppId, DocumentReviewType.SRS);
+                int nextVer = documentReviewRepository
+                        .findHistoryByOpportunityIdAndDocumentType(oppId, DocumentReviewType.SRS).stream()
+                        .mapToInt(r -> r.getVersionNumber() != null ? r.getVersionNumber() : 1)
+                        .max().orElse(0) + 1;
+                boolean hadActive = !activeReviews.isEmpty();
+                for (DocumentReview old : activeReviews) {
+                    old.setRecordStatus("INACTIVE");
+                    documentReviewRepository.save(old);
+                }
+                Srs activeSrs = srsRepository.findByOpportunityId(oppId).orElse(null);
+                DocumentReview created = DocumentReview.builder()
                         .opportunity(opportunity)
                         .documentType(DocumentReviewType.SRS)
                         .originalGeneratedAt(now)
                         .cycle1ScheduledAt(now)
                         .cycle2ScheduledAt(now)
                         .dataSheetScheduledAt(now)
-                        .build());
-                entity.setDataSheetFilePath(relativePath);
-                entity.setDataSheetGeneratedAt(now);
-                entity.setDataSheetStatus(ReviewStatus.COMPLETED);
-                DocumentReview saved = documentReviewRepository.save(entity);
-                return new PersistenceOutcome(saved.getId(), existing.isPresent() ? "UPDATED_EXISTING" : "CREATED_INITIAL");
+                        .dataSheetFilePath(relativePath)
+                        .dataSheetGeneratedAt(now)
+                        .dataSheetStatus(ReviewStatus.COMPLETED)
+                        .recordStatus("ACTIVE")
+                        .versionNumber(nextVer)
+                        .documentRecordId(activeSrs != null ? activeSrs.getId() : null)
+                        .documentVersion(activeSrs != null ? activeSrs.getVersionNumber() : null)
+                        .build();
+                DocumentReview saved = documentReviewRepository.save(created);
+                return new PersistenceOutcome(saved.getId(), hadActive ? "REPLACED_WITH_NEW_VERSION" : "CREATED_INITIAL");
             }
             case MOM -> {
                 int nextSeq = momRepository.findByOpportunityIdOrderByMeetingSequenceAsc(oppId).stream()
@@ -1093,17 +1239,164 @@ public class OpportunityDocumentUploadService {
         }
     }
 
+    private void deactivateDocumentReviews(Long oppId, DocumentReviewType reviewType) {
+        List<DocumentReview> active = documentReviewRepository
+                .findAllActiveByOpportunityIdAndDocumentType(oppId, reviewType);
+        for (DocumentReview review : active) {
+            review.setRecordStatus("INACTIVE");
+            documentReviewRepository.save(review);
+        }
+        if (documentReviewVersionRepository != null) {
+            List<DocumentReviewVersion> activeVersions = documentReviewVersionRepository
+                    .findAllActiveByOpportunityAndModule(oppId, reviewType.name());
+            for (DocumentReviewVersion v : activeVersions) {
+                v.setRecordStatus("INACTIVE");
+                documentReviewVersionRepository.save(v);
+            }
+        }
+    }
+
+    private void deactivatePmpReviews(Long oppId) {
+        List<PmpReview> active = pmpReviewRepository.findAllActiveByOpportunityId(oppId);
+        for (PmpReview review : active) {
+            review.setRecordStatus("INACTIVE");
+            pmpReviewRepository.save(review);
+            List<PmpReviewDocument> docs = pmpReviewDocumentRepository.findByReviewId(review.getId());
+            for (PmpReviewDocument doc : docs) {
+                doc.setRecordStatus("INACTIVE");
+                pmpReviewDocumentRepository.save(doc);
+            }
+        }
+    }
+
+    private void deactivateDarReviews(Long oppId) {
+        List<DarReview> active = darReviewRepository.findAllActiveByOpportunityId(oppId);
+        for (DarReview review : active) {
+            review.setRecordStatus("INACTIVE");
+            darReviewRepository.save(review);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<DocumentVersionHistoryDto> getDocumentHistory(Long opportunityId, String moduleInput) {
+        if (opportunityId == null || opportunityId <= 0) {
+            throw new BadRequestException("Valid opportunityId is required.");
+        }
+        final UploadDocumentModule module;
+        try {
+            module = UploadDocumentModule.fromInput(moduleInput);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException(ex.getMessage());
+        }
+
+        return switch (module) {
+            case SRS -> srsRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(s -> toHistoryDto(opportunityId, module, s.getId(), s.getVersionNumber(),
+                            s.getRecordStatus(), s.getFilePath(), s.getFileHash(), s.getFileLastModified()))
+                    .toList();
+            case SDD -> sddRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(s -> toHistoryDto(opportunityId, module, s.getId(), s.getVersionNumber(),
+                            s.getRecordStatus(), s.getFilePath(), s.getFileHash(), s.getFileLastModified()))
+                    .toList();
+            case PMP -> pmpRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(p -> toHistoryDto(opportunityId, module, p.getId(), p.getVersionNumber(),
+                            p.getRecordStatus(), p.getFilePath(), p.getFileHash(), p.getFileLastModified()))
+                    .toList();
+            case RTM -> rtmRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(r -> toHistoryDto(opportunityId, module, r.getId(), r.getVersionNumber(),
+                            r.getRecordStatus(), r.getFilePath(), r.getFileHash(), r.getFileLastModified()))
+                    .toList();
+            case DAR -> darRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(d -> toHistoryDto(opportunityId, module, d.getId(), d.getVersionNumber(),
+                            d.getRecordStatus(), d.getFilePath(), d.getFileHash(), d.getFileLastModified()))
+                    .toList();
+            case PROJECT_SCHEDULE -> projectScheduleRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(ps -> toHistoryDto(opportunityId, module, ps.getId(), ps.getVersionNumber(),
+                            ps.getRecordStatus(), ps.getFilePath(), ps.getFileHash(), ps.getFileLastModified()))
+                    .toList();
+            case PROJECT_METRICS -> projectMetricsRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(pm -> toHistoryDto(opportunityId, module, pm.getId(), pm.getVersionNumber(),
+                            pm.getRecordStatus(), pm.getFilePath(), pm.getFileHash(), pm.getFileLastModified()))
+                    .toList();
+            case ESTIMATION -> estimationAnalysisRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(e -> toHistoryDto(opportunityId, module, e.getId(), e.getVersionNumber(),
+                            e.getRecordStatus(), e.getFilePath(), e.getFileHash(), e.getFileLastModified()))
+                    .toList();
+            case TEAM_ORGANIZATION -> projectTeamOrganizationRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(t -> toHistoryDto(opportunityId, module, t.getId(), t.getVersionNumber(),
+                            t.getRecordStatus(), t.getFilePath(), t.getFileHash(), t.getFileLastModified()))
+                    .toList();
+            case TEST_CASES -> testCaseRepository.findHistoryByOpportunityId(opportunityId).stream()
+                    .map(tc -> toHistoryDto(opportunityId, module, tc.getId(), tc.getVersionNumber(),
+                            tc.getRecordStatus(), tc.getFilePath(), tc.getFileHash(), tc.getFileLastModified()))
+                    .toList();
+            case MOM -> momRepository.findByOpportunityIdOrderByMeetingSequenceAsc(opportunityId).stream()
+                    .map(m -> toHistoryDto(opportunityId, module, m.getId(), m.getMeetingSequence(),
+                            "ACTIVE", m.getFilePath(), m.getFileHash(), m.getFileLastModified()))
+                    .toList();
+            case PSR -> projectStatusReportRepository.findByOpportunityIdOrderByVersionDesc(opportunityId).stream()
+                    .map(p -> toHistoryDto(opportunityId, module, p.getId(), p.getVersion(),
+                            "ACTIVE", p.getFileLocation(), null, p.getGeneratedAt()))
+                    .toList();
+            case QPM -> qpmDocumentRepository.findByOpportunityIdOrderByGeneratedAtDescIdDesc(opportunityId).stream()
+                    .map(q -> toHistoryDto(opportunityId, module, q.getId(), q.getDocumentSequence(),
+                            "ACTIVE", q.getFilePath(), q.getFileHash(), q.getFileLastModified()))
+                    .toList();
+            case CAR -> carAnalysisRepository.findByOpportunityIdOrderByCreatedAtDesc(opportunityId).stream()
+                    .map(c -> toHistoryDto(opportunityId, module, c.getId(), 1,
+                            "ACTIVE", c.getFilePath(), c.getFileHash(), c.getFileLastModified()))
+                    .toList();
+            case PROPOSAL -> proposalRepository.findByOpportunityId(opportunityId).stream()
+                    .map(p -> toHistoryDto(opportunityId, module, p.getId(), p.getVersion(),
+                            "ACTIVE",
+                            p.getGeneratedDocPath() != null ? p.getGeneratedDocPath() : p.getMarkdownFilePath(),
+                            p.getFileHash(), p.getFileLastModified()))
+                    .toList();
+            case REVIEW -> documentReviewRepository.findByOpportunityId(opportunityId).stream()
+                    .map(r -> toHistoryDto(opportunityId, module, r.getId(), r.getVersionNumber(),
+                            r.getRecordStatus(), r.getDataSheetFilePath(), null, r.getUpdatedAt()))
+                    .toList();
+        };
+    }
+
+    private DocumentVersionHistoryDto toHistoryDto(
+            Long oppId,
+            UploadDocumentModule module,
+            Long recordId,
+            Integer versionNumber,
+            String recordStatus,
+            String relPath,
+            String fileHash,
+            LocalDateTime lastModified) {
+        String effectiveStatus = (recordStatus == null || recordStatus.isBlank()) ? "ACTIVE" : recordStatus;
+        String fileName = null;
+        if (relPath != null && !relPath.isBlank()) {
+            fileName = Path.of(relPath.replace('\\', '/')).getFileName().toString();
+        }
+        return new DocumentVersionHistoryDto(
+                recordId,
+                oppId,
+                module.name(),
+                versionNumber != null ? versionNumber : 1,
+                effectiveStatus,
+                fileName,
+                relPath,
+                fileHash,
+                lastModified,
+                "ACTIVE".equalsIgnoreCase(effectiveStatus));
+    }
+
     private String buildResultMessage(UploadDocumentModule module, String operation, String originalFileName) {
         return switch (operation) {
-            case "UPDATED_EXISTING" -> module.getDisplayName()
+            case "REPLACED_WITH_NEW_VERSION", "UPDATED_EXISTING" -> module.getDisplayName()
                     + " document '" + originalFileName
-                    + "' uploaded. Existing database record updated and previous physical file preserved in Backup.";
+                    + "' uploaded. New ACTIVE version created, previous record marked INACTIVE, and previous physical file preserved in Backup.";
             case "CREATED_INITIAL" -> module.getDisplayName()
                     + " document '" + originalFileName
-                    + "' uploaded and initial database record created.";
+                    + "' uploaded and initial ACTIVE database record created.";
             default -> module.getDisplayName()
                     + " document '" + originalFileName
-                    + "' uploaded and added as a new database record.";
+                    + "' uploaded and added as a new ACTIVE database record.";
         };
     }
 }

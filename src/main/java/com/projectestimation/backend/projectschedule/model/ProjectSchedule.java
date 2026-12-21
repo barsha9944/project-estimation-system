@@ -82,6 +82,12 @@ public class ProjectSchedule {
     @Column(name = "file_last_modified")
     private LocalDateTime fileLastModified;
 
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
+
     @OneToMany(
             mappedBy = "projectSchedule",
             cascade = CascadeType.ALL,

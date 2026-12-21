@@ -29,6 +29,7 @@ import com.projectestimation.backend.common.storage.OpportunityDocumentStorageSe
 import com.projectestimation.backend.common.sync.DocumentChangeEvent;
 import com.projectestimation.backend.common.sync.DocumentSyncService;
 import com.projectestimation.backend.dar.repository.DarRepository;
+import com.projectestimation.backend.dar.review.repository.DarReviewRepository;
 import com.projectestimation.backend.estimation.repository.EstimationAnalysisRepository;
 import com.projectestimation.backend.mom.model.Mom;
 import com.projectestimation.backend.mom.repository.MomRepository;
@@ -36,12 +37,16 @@ import com.projectestimation.backend.opportunity.model.Opportunity;
 import com.projectestimation.backend.opportunity.repository.OpportunityRepository;
 import com.projectestimation.backend.pmp.model.Pmp;
 import com.projectestimation.backend.pmp.repository.PmpRepository;
+import com.projectestimation.backend.pmp.review.entity.PmpReview;
+import com.projectestimation.backend.pmp.review.repository.PmpReviewDocumentRepository;
+import com.projectestimation.backend.pmp.review.repository.PmpReviewRepository;
 import com.projectestimation.backend.projectmetrics.repository.ProjectMetricsRepository;
 import com.projectestimation.backend.projectschedule.repository.ProjectScheduleRepository;
 import com.projectestimation.backend.proposal.repository.ProposalRepository;
 import com.projectestimation.backend.psr.repository.ProjectStatusReportRepository;
 import com.projectestimation.backend.qpm.repository.QpmDocumentRepository;
 import com.projectestimation.backend.review.repository.DocumentReviewRepository;
+import com.projectestimation.backend.review.repository.DocumentReviewVersionRepository;
 import com.projectestimation.backend.rtm.model.Rtm;
 import com.projectestimation.backend.rtm.repository.RtmRepository;
 import com.projectestimation.backend.sdd.repository.SddRepository;
@@ -77,6 +82,10 @@ class OpportunityDocumentUploadServiceTest {
     @Mock private QpmDocumentRepository qpmDocumentRepository;
     @Mock private CarAnalysisRepository carAnalysisRepository;
     @Mock private ProposalRepository proposalRepository;
+    @Mock private PmpReviewRepository pmpReviewRepository;
+    @Mock private PmpReviewDocumentRepository pmpReviewDocumentRepository;
+    @Mock private DarReviewRepository darReviewRepository;
+    @Mock private DocumentReviewVersionRepository documentReviewVersionRepository;
 
     private OpportunityDocumentUploadService service;
     private Opportunity opportunity;
@@ -130,7 +139,11 @@ class OpportunityDocumentUploadServiceTest {
                 projectStatusReportRepository,
                 qpmDocumentRepository,
                 carAnalysisRepository,
-                proposalRepository
+                proposalRepository,
+                pmpReviewRepository,
+                pmpReviewDocumentRepository,
+                darReviewRepository,
+                documentReviewVersionRepository
         );
     }
 
@@ -143,8 +156,8 @@ class OpportunityDocumentUploadServiceTest {
     }
 
     @Test
-    void singleDocReplacementUpdatesExistingRecordAndSetsUploadedCurrent() throws Exception {
-        AtomicReference<Pmp> storedPmp = new AtomicReference<>();
+    void singleDocReplacementMarksPreviousInactiveAndInsertsNewActiveRecord() throws Exception {
+        List<Pmp> allPmps = new ArrayList<>();
         AtomicReference<OpportunityDocumentSource> storedSource = new AtomicReference<>();
 
         Pmp existingGenerated = Pmp.builder()
@@ -152,16 +165,30 @@ class OpportunityDocumentUploadServiceTest {
                 .opportunity(opportunity)
                 .filePath("Baseline/PMP/Generated_PMP.docx")
                 .fileHash("old-generated-hash")
+                .recordStatus("ACTIVE")
+                .versionNumber(1)
                 .build();
         Path oldFile = projectRoot.resolve("Baseline/PMP/Generated_PMP.docx");
         Files.createDirectories(oldFile.getParent());
         Files.write(oldFile, createValidDocxBytes("Original Generated PMP"));
-        storedPmp.set(existingGenerated);
+        allPmps.add(existingGenerated);
 
-        when(pmpRepository.findByOpportunityId(14L)).thenAnswer(inv -> Optional.ofNullable(storedPmp.get()));
+        PmpReview oldReview = new PmpReview();
+        oldReview.setOpportunityId(14L);
+        oldReview.setRecordStatus("ACTIVE");
+        when(pmpReviewRepository.findAllActiveByOpportunityId(14L)).thenReturn(List.of(oldReview));
+
+        when(pmpRepository.findAllActiveByOpportunityId(14L)).thenAnswer(inv ->
+                allPmps.stream().filter(p -> "ACTIVE".equals(p.getRecordStatus())).toList());
+        when(pmpRepository.findHistoryByOpportunityId(14L)).thenAnswer(inv -> allPmps);
+        when(pmpRepository.findByOpportunityId(14L)).thenAnswer(inv ->
+                allPmps.stream().filter(p -> "ACTIVE".equals(p.getRecordStatus())).findFirst());
         when(pmpRepository.save(any(Pmp.class))).thenAnswer(inv -> {
             Pmp saved = inv.getArgument(0);
-            storedPmp.set(saved);
+            if (saved.getId() == null) {
+                saved.setId(102L);
+                allPmps.add(saved);
+            }
             return saved;
         });
         when(documentSourceRepository.findByOpportunityIdAndModuleName(14L, "PMP"))
@@ -182,27 +209,41 @@ class OpportunityDocumentUploadServiceTest {
 
         DocumentUploadResponse response = service.uploadDocument(14L, "PMP", file);
 
-        assertEquals("UPDATED_EXISTING", response.operation());
-        assertEquals(101L, response.recordId());
-        assertEquals("Baseline/PMP/Custom_PMP_v2.docx", storedPmp.get().getFilePath());
+        assertEquals("REPLACED_WITH_NEW_VERSION", response.operation());
+        assertEquals(102L, response.recordId());
+        assertEquals("INACTIVE", existingGenerated.getRecordStatus());
+        assertEquals("INACTIVE", oldReview.getRecordStatus());
+        assertEquals(2, allPmps.size());
+        Pmp newActive = allPmps.get(1);
+        assertEquals("ACTIVE", newActive.getRecordStatus());
+        assertEquals(2, newActive.getVersionNumber());
+        assertEquals("Baseline/PMP/Custom_PMP_v2.docx", newActive.getFilePath());
         assertTrue(Files.exists(projectRoot.resolve("Backup/Generated_PMP.docx.bak")));
         verify(documentSyncService, times(1)).publishEvent(any(DocumentChangeEvent.class));
 
         CurrentDocumentInfoDto currentInfo = service.getCurrentDocumentInfo(14L, "PMP");
         assertTrue(currentInfo.uploadedCurrent());
         assertTrue(currentInfo.hasFile());
-        assertEquals(101L, currentInfo.recordId());
+        assertEquals(102L, currentInfo.recordId());
         assertEquals("Custom_PMP_v2.docx", currentInfo.fileName());
 
         OpportunityDocumentUploadService.DownloadableDocument downloaded =
                 service.loadCurrentDocumentFile(14L, "PMP", null);
         assertArrayEquals(uploadedBytes, downloaded.bytes());
 
-        // Simulate subsequent PMP generation overwriting entity path/hash
+        // Simulate subsequent PMP generation creating a newer ACTIVE record
         Path regeneratedPath = projectRoot.resolve("Baseline/PMP/Generated_PMP_new.docx");
         Files.write(regeneratedPath, createValidDocxBytes("Regenerated PMP"));
-        storedPmp.get().setFilePath("Baseline/PMP/Generated_PMP_new.docx");
-        storedPmp.get().setFileHash("new-generated-hash");
+        newActive.setRecordStatus("INACTIVE");
+        Pmp regen = Pmp.builder()
+                .id(103L)
+                .opportunity(opportunity)
+                .filePath("Baseline/PMP/Generated_PMP_new.docx")
+                .fileHash("new-generated-hash")
+                .recordStatus("ACTIVE")
+                .versionNumber(3)
+                .build();
+        allPmps.add(regen);
 
         CurrentDocumentInfoDto afterRegenerate = service.getCurrentDocumentInfo(14L, "PMP");
         assertFalse(afterRegenerate.uploadedCurrent());

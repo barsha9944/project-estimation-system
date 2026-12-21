@@ -80,6 +80,14 @@ public class TestCase {
     @Column(name = "file_hash")
     private String fileHash;
 
+    @Column(name = "record_status", length = 20)
+    @Builder.Default
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    @Builder.Default
+    private Integer versionNumber = 1;
+
     @Column(name = "file_last_modified")
     private LocalDateTime fileLastModified;
 }

@@ -6,6 +6,8 @@ import java.util.Optional;
 
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.projectestimation.backend.review.model.DocumentReview;
@@ -16,9 +18,24 @@ import com.projectestimation.backend.review.model.ReviewStatus;
 public interface DocumentReviewRepository extends JpaRepository<DocumentReview, Long> {
 
     @EntityGraph(attributePaths = {"opportunity"})
+    @Query("SELECT dr FROM DocumentReview dr WHERE dr.opportunity.id = :opportunityId AND dr.documentType = :documentType AND (dr.recordStatus = 'ACTIVE' OR dr.recordStatus IS NULL) ORDER BY dr.id DESC LIMIT 1")
     Optional<DocumentReview> findByOpportunityIdAndDocumentType(
-            Long opportunityId,
-            DocumentReviewType documentType
+            @Param("opportunityId") Long opportunityId,
+            @Param("documentType") DocumentReviewType documentType
+    );
+
+    @EntityGraph(attributePaths = {"opportunity"})
+    @Query("SELECT dr FROM DocumentReview dr WHERE dr.opportunity.id = :opportunityId AND dr.documentType = :documentType AND (dr.recordStatus = 'ACTIVE' OR dr.recordStatus IS NULL) ORDER BY dr.id DESC")
+    List<DocumentReview> findAllActiveByOpportunityIdAndDocumentType(
+            @Param("opportunityId") Long opportunityId,
+            @Param("documentType") DocumentReviewType documentType
+    );
+
+    @EntityGraph(attributePaths = {"opportunity"})
+    @Query("SELECT dr FROM DocumentReview dr WHERE dr.opportunity.id = :opportunityId AND dr.documentType = :documentType ORDER BY COALESCE(dr.versionNumber, 1) DESC, dr.id DESC")
+    List<DocumentReview> findHistoryByOpportunityIdAndDocumentType(
+            @Param("opportunityId") Long opportunityId,
+            @Param("documentType") DocumentReviewType documentType
     );
 
     @EntityGraph(attributePaths = {"opportunity"})
@@ -54,5 +71,6 @@ public interface DocumentReviewRepository extends JpaRepository<DocumentReview, 
     );
 
     @EntityGraph(attributePaths = {"opportunity"})
-    List<DocumentReview> findByOpportunityId(Long opportunityId);
+    @Query("SELECT dr FROM DocumentReview dr WHERE dr.opportunity.id = :opportunityId AND (dr.recordStatus = 'ACTIVE' OR dr.recordStatus IS NULL)")
+    List<DocumentReview> findByOpportunityId(@Param("opportunityId") Long opportunityId);
 }

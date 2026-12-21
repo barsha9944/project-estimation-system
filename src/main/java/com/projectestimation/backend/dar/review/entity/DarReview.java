@@ -7,27 +7,18 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 
 import java.time.LocalDateTime;
 
 @Entity
-@Table(
-    name = "dar_reviews",
-    uniqueConstraints = {
-        @UniqueConstraint(
-            name = "uk_dar_review_opportunity",
-            columnNames = "opportunity_id"
-        )
-    }
-)
+@Table(name = "dar_reviews")
 public class DarReview {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "opportunity_id", nullable = false, unique = true)
+    @Column(name = "opportunity_id", nullable = false)
     private Long opportunityId;
 
     @Lob
@@ -42,6 +33,18 @@ public class DarReview {
 
     @Column(name = "file_last_modified")
     private LocalDateTime fileLastModified;
+
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
+
+    @Column(name = "document_record_id")
+    private Long documentRecordId;
+
+    @Column(name = "document_version")
+    private Integer documentVersion;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -114,5 +117,37 @@ public class DarReview {
 
     public void setFileLastModified(LocalDateTime fileLastModified) {
         this.fileLastModified = fileLastModified;
+    }
+
+    public String getRecordStatus() {
+        return recordStatus;
+    }
+
+    public void setRecordStatus(String recordStatus) {
+        this.recordStatus = recordStatus;
+    }
+
+    public Integer getVersionNumber() {
+        return versionNumber;
+    }
+
+    public void setVersionNumber(Integer versionNumber) {
+        this.versionNumber = versionNumber;
+    }
+
+    public Long getDocumentRecordId() {
+        return documentRecordId;
+    }
+
+    public void setDocumentRecordId(Long documentRecordId) {
+        this.documentRecordId = documentRecordId;
+    }
+
+    public Integer getDocumentVersion() {
+        return documentVersion;
+    }
+
+    public void setDocumentVersion(Integer documentVersion) {
+        this.documentVersion = documentVersion;
     }
 }

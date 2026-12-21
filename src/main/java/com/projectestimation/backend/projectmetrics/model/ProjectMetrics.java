@@ -38,8 +38,7 @@ public class ProjectMetrics {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "opportunity_id",
-            nullable = false,
-            unique = true
+            nullable = false
     )
     private Opportunity opportunity;
 
@@ -285,6 +284,12 @@ public class ProjectMetrics {
 
     @Column(name = "file_last_modified")
     private LocalDateTime fileLastModified;
+
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
 
     @PrePersist
     public void onCreate() {
