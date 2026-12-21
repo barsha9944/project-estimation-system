@@ -28,6 +28,7 @@ import com.projectestimation.backend.auth.model.User;
 import com.projectestimation.backend.common.enums.ProposalType;
 import com.projectestimation.backend.common.exception.ProposalFailedException;
 import com.projectestimation.backend.common.exception.ResourceNotFoundException;
+import com.projectestimation.backend.common.storage.GeneratedDocumentCapture;
 import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 import com.projectestimation.backend.estimation.ai.GeminiEstimationClient;
 import com.projectestimation.backend.estimation.model.EstimationAnalysis;
@@ -90,10 +91,20 @@ public class ProposalService {
 		String title = opportunity.getOpportunityName() + " - Proposal v" + nextVersion;
 		String fileBaseName = "proposal-" + opportunity.getOpportunityName() + "-v" + nextVersion;
 
+		boolean captureOutput = GeneratedDocumentCapture.active();
 		Path proposalDir;
-		if (opportunity.getProjectFolderPath() != null && !opportunity.getProjectFolderPath().isBlank()) {
+		Path outputDirectory;
+		if (captureOutput) {
 			try {
 				proposalDir = documentStorageService.getDocumentFolder(opportunityId, "proposal-v" + nextVersion);
+				outputDirectory = Files.createTempDirectory("proposal-generation-");
+			} catch (IOException e) {
+				throw new ProposalFailedException("Failed to create proposal generation workspace", e);
+			}
+		} else if (opportunity.getProjectFolderPath() != null && !opportunity.getProjectFolderPath().isBlank()) {
+			try {
+				proposalDir = documentStorageService.getDocumentFolder(opportunityId, "proposal-v" + nextVersion);
+				outputDirectory = proposalDir;
 			} catch (IOException e) {
 				throw new ProposalFailedException("Failed to create proposal directory", e);
 			}
@@ -102,6 +113,7 @@ public class ProposalService {
 				throw new ProposalFailedException("Legacy proposal.storage.path is not configured");
 			}
 			proposalDir = Paths.get(proposalStoragePath, "opportunity-" + opportunityId, "proposal-v" + nextVersion);
+			outputDirectory = proposalDir;
 			try {
 				if (!Files.isDirectory(proposalDir)) {
 					Files.createDirectories(proposalDir);
@@ -114,7 +126,7 @@ public class ProposalService {
 		AiProposalResult aiResult = geminiProposalOrchestrator.generateProposal(opportunity, analysis, proposalType,
 				fileBaseName);
 
-		Path markdownFile = proposalDir.resolve("proposal.md");
+		Path markdownFile = outputDirectory.resolve("proposal.md");
 
 		try {
 			Files.writeString(markdownFile, aiResult.markdownContent());
@@ -123,7 +135,21 @@ public class ProposalService {
 		}
 
 		pandocDocxConverter.generateProposalImages(aiResult.architectureHtml(), aiResult.processFlowHtmls(),
-				proposalDir, fileBaseName);
+				outputDirectory, fileBaseName);
+		if (captureOutput) {
+			String localFolder = "proposal-v" + nextVersion;
+			try (var paths = Files.walk(outputDirectory)) {
+				for (Path generatedFile : paths.filter(Files::isRegularFile).toList()) {
+					String relativeName = outputDirectory.relativize(generatedFile).toString().replace('\\', '/');
+					GeneratedDocumentCapture.capture(opportunityId, localFolder + "/" + relativeName,
+							Files.readAllBytes(generatedFile));
+				}
+			} catch (IOException e) {
+				throw new ProposalFailedException("Failed to read generated proposal files", e);
+			} finally {
+				deleteDirectoryQuietly(outputDirectory);
+			}
+		}
 
 		Proposal proposal = new Proposal();
 		proposal.setOpportunity(opportunity);
@@ -141,14 +167,14 @@ public class ProposalService {
 		proposal.setGeneratedBy(user);
 		proposal.setProposalType(proposalType);
 
-		proposal.setMarkdownFilePath(markdownFile.toString());
+		proposal.setMarkdownFilePath(proposalDir.resolve("proposal.md").toString());
 
 		proposal.setProposalDirectory(proposalDir.toString());
 
 		proposal.setArchitectureImagePath(proposalDir.resolve(fileBaseName + "-architecture.png").toString());
 
 		proposal.setProcessFlowDirectory(proposalDir.toString());
-		proposal.setFileHash(computeFileHash(markdownFile));
+		proposal.setFileHash(captureOutput ? computeContentHash(aiResult.markdownContent()) : computeFileHash(markdownFile));
 		proposal.setFileLastModified(LocalDateTime.now());
 		Proposal saved = proposalRepository.save(proposal);
 
@@ -270,7 +296,8 @@ public class ProposalService {
 
 		String markdown = proposal.getMarkdownContent();
 
-		if (proposal.getMarkdownFilePath() != null && !proposal.getMarkdownFilePath().isBlank()) {
+		if (proposal.getMarkdownFilePath() != null && !proposal.getMarkdownFilePath().isBlank()
+				&& Files.isRegularFile(Path.of(proposal.getMarkdownFilePath()))) {
 
 			try {
 				markdown = Files.readString(Path.of(proposal.getMarkdownFilePath()));
@@ -295,6 +322,10 @@ public class ProposalService {
 				baseFileName, proposal.getArchitectureHtml(), processFlows);
 //>>>>>>> 684294120c02f361669b6c3421b02dda460cdbb2
 
+		if (GeneratedDocumentCapture.active()) {
+			GeneratedDocumentCapture.capture(proposal.getOpportunity().getId(),
+					"proposal-v" + proposal.getVersion() + "/" + baseFileName + ".docx", conversion.docxBytes());
+		}
 		proposal.setGeneratedDocPath(conversion.generatedDocPath());
 		proposalRepository.save(proposal);
 
@@ -339,25 +370,38 @@ public class ProposalService {
 	}
 
 	private String loadMarkdownContent(Proposal proposal) {
-
+		String markdown = proposal.getMarkdownContent();
 		try {
-
-			if (proposal.getMarkdownFilePath() != null && !proposal.getMarkdownFilePath().isBlank()) {
-
-				String markdown = Files.readString(Path.of(proposal.getMarkdownFilePath()));
-
-				markdown = markdown.replace("assets/images/", "http://localhost:8080/api/v1/opportunities/"
-						+ proposal.getOpportunity().getId() + "/proposal/" + proposal.getId() + "/images/");
-
-				return markdown;
+			if (proposal.getMarkdownFilePath() != null && !proposal.getMarkdownFilePath().isBlank()
+					&& Files.isRegularFile(Path.of(proposal.getMarkdownFilePath()))) {
+				markdown = Files.readString(Path.of(proposal.getMarkdownFilePath()));
 			}
-
-			return proposal.getMarkdownContent();
-
-		} catch (Exception ex) {
-
+		} catch (IOException ex) {
 			throw new ProposalFailedException("Failed to read markdown file", ex);
 		}
+		if (markdown == null) return null;
+		return markdown.replace("assets/images/", "http://localhost:8080/api/v1/opportunities/"
+				+ proposal.getOpportunity().getId() + "/proposal/" + proposal.getId() + "/images/");
+	}
+
+	private String computeContentHash(String content) {
+		try {
+			byte[] hashBytes = MessageDigest.getInstance("SHA-256")
+					.digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			StringBuilder result = new StringBuilder();
+			for (byte value : hashBytes) result.append(String.format("%02x", value));
+			return result.toString();
+		} catch (Exception ex) {
+			return null;
+		}
+	}
+
+	private void deleteDirectoryQuietly(Path directory) {
+		try (var paths = Files.walk(directory)) {
+			paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+				try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+			});
+		} catch (IOException ignored) { }
 	}
 
 	@Transactional(readOnly = true)
@@ -403,11 +447,24 @@ public class ProposalService {
 		Proposal proposal = proposalRepository.findById(proposalId)
 				.orElseThrow(() -> new ResourceNotFoundException("Proposal not found"));
 
-		Path imagePath = Path.of(proposal.getProposalDirectory()).resolve(fileName);
-
-		Resource resource = new FileSystemResource(imagePath);
-
-		return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(resource);
+		Path workspace = null;
+		try {
+			workspace = Files.createTempDirectory("proposal-image-");
+			String baseName = proposal.getFileName().replace(".docx", "");
+			List<String> processFlows = proposal.getProcessFlowHtml() == null || proposal.getProcessFlowHtml().isBlank()
+					? List.of() : Arrays.asList(proposal.getProcessFlowHtml().split("\\n---FLOW---\\n"));
+			pandocDocxConverter.generateProposalImages(proposal.getArchitectureHtml(), processFlows, workspace, baseName);
+			Path imagePath = workspace.resolve(fileName);
+			if (!Files.isRegularFile(imagePath)) {
+				throw new ResourceNotFoundException("Proposal image not found: " + fileName);
+			}
+			Resource resource = new org.springframework.core.io.ByteArrayResource(Files.readAllBytes(imagePath));
+			return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(resource);
+		} catch (IOException e) {
+			throw new ProposalFailedException("Failed to generate proposal image", e);
+		} finally {
+			if (workspace != null) deleteDirectoryQuietly(workspace);
+		}
 	}
 
 }

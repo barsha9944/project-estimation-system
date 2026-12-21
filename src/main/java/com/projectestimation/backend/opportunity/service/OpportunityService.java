@@ -28,7 +28,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.projectestimation.backend.common.exception.BadRequestException;
 import com.projectestimation.backend.common.exception.ResourceNotFoundException;
-import com.projectestimation.backend.common.storage.FolderSelectionService;
 import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 import com.projectestimation.backend.constants.ProjectConstants;
 import com.projectestimation.backend.opportunity.dto.FileStorageDto;
@@ -65,13 +64,6 @@ public class OpportunityService {
 
 	// Added for Project Team
 	private final ProjectTeamRepository projectTeamRepository;
-	private final FolderSelectionService folderSelectionService;
-
-	private static final Set<String> RESERVED_WINDOWS_NAMES = Set.of(
-			"CON", "PRN", "AUX", "NUL",
-			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-	);
 
 	public OpportunityService(
 			OpportunityRepository opportunityRepository,
@@ -79,8 +71,7 @@ public class OpportunityService {
 			Environment environment,
 			OpportunityFileRepository opportunityFileRepository,
 			SequenceService sequenceService,
-			ProjectTeamRepository projectTeamRepository,
-			FolderSelectionService folderSelectionService) {
+			ProjectTeamRepository projectTeamRepository) {
 
 		this.opportunityRepository = opportunityRepository;
 		this.fileUploadUtil = fileUploadUtil;
@@ -90,7 +81,6 @@ public class OpportunityService {
 
 		// Added for Project Team
 		this.projectTeamRepository = projectTeamRepository;
-		this.folderSelectionService = folderSelectionService;
 	}
 
 	public OpportunityResponse createOpportunity(OpportunityCreateRequest request) {
@@ -102,29 +92,18 @@ public class OpportunityService {
 			throw new BadRequestException("Either requirement summary or requirement document must be present");
 		}
 
-		// Open Windows folder-selection dialog (or validate supplied parentFolderPath) BEFORE any DB transaction
-		Path parentDir;
-		if (request.parentFolderPath() != null && !request.parentFolderPath().isBlank()) {
-			parentDir = folderSelectionService.validateParentDirectory(Path.of(request.parentFolderPath()));
-		} else {
-			parentDir = folderSelectionService.selectParentDirectory(opportunity.getOpportunityName())
-					.orElseThrow(() -> new BadRequestException(
-							"Folder selection was cancelled. Opportunity was not created."));
-		}
-
-		Path projectFolder = resolveNewProjectFolder(parentDir, opportunity.getOpportunityName());
-		boolean folderCreated = false;
-
 		try {
-			createProjectFolderStructureAt(projectFolder);
-			folderCreated = true;
-
 			long opportunityId = sequenceService.getNextValue();
 			log.info("opportunityId :: {}", opportunityId);
 			if (opportunityId == 0) {
 				throw new RuntimeException("Error occured ");
 			}
 			opportunity.setId(opportunityId);
+			String storageRoot = environment.getProperty("proposal.storage.path");
+			if (storageRoot == null || storageRoot.isBlank()) {
+				throw new IllegalStateException("Legacy property 'proposal.storage.path' is not configured");
+			}
+			Path projectFolder = Paths.get(storageRoot, "opportunity-" + opportunityId).toAbsolutePath().normalize();
 			opportunity.setProjectFolderPath(projectFolder.toString());
 
 			if (!hasSummary && request.attachmendDta() != null) {
@@ -161,14 +140,8 @@ public class OpportunityService {
 			Opportunity saved = opportunityRepository.save(opportunity);
 			return toResponse(saved);
 		} catch (BadRequestException e) {
-			if (folderCreated) {
-				cleanupCreatedFolderQuietly(projectFolder);
-			}
 			throw e;
 		} catch (Exception e) {
-			if (folderCreated) {
-				cleanupCreatedFolderQuietly(projectFolder);
-			}
 			log.error("Error occured while creating opportunity :: ", e);
 			throw new RuntimeException("Unable to create opportunity ", e);
 		}
@@ -467,24 +440,6 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 
 	}
 	
-	private Path resolveNewProjectFolder(Path parentDir, String opportunityName) {
-		String safeName = OpportunityDocumentStorageService.sanitizeFolderName(opportunityName);
-		if (safeName.isBlank() || ".".equals(safeName) || "..".equals(safeName)
-				|| RESERVED_WINDOWS_NAMES.contains(safeName.toUpperCase())) {
-			throw new BadRequestException("Invalid project/opportunity name for folder creation.");
-		}
-		Path projectFolder = parentDir.resolve(safeName).toAbsolutePath().normalize();
-		if (projectFolder.getParent() == null || !projectFolder.getParent().equals(parentDir)
-				|| !projectFolder.startsWith(parentDir)) {
-			throw new BadRequestException("Invalid opportunity folder path.");
-		}
-		if (Files.exists(projectFolder)) {
-			throw new BadRequestException(
-					"A folder named '" + safeName + "' already exists in the selected directory.");
-		}
-		return projectFolder;
-	}
-
 	private Path resolveOpportunitySubfolder(Opportunity opportunity, String subfolder) {
 		if (opportunity.getProjectFolderPath() != null && !opportunity.getProjectFolderPath().isBlank()) {
 			Path root = Path.of(opportunity.getProjectFolderPath()).toAbsolutePath().normalize();
@@ -501,49 +456,4 @@ public ProjectTeamResponse getProjectTeam(Long opportunityId) {
 		return Paths.get(legacyRoot, "opportunity-" + opportunity.getId(), subfolder).toAbsolutePath().normalize();
 	}
 
-	private void createProjectFolderStructureAt(Path opportunityFolder) throws IOException {
-		List<String> folders = List.of(
-				"Backup",
-
-				"Quality/RTM",
-				"Quality/MOM",
-				"Quality/PSR",
-				"Quality/Test/Test Case",
-				"Quality/Review",
-				"Quality/CAR",
-				"Quality/DAR",
-				"Quality/QPM",
-
-				"Baseline/SRS",
-				"Baseline/SDD",
-				"Baseline/PMP",
-
-				"Code"
-		);
-
-		Files.createDirectories(opportunityFolder);
-
-		for (String folder : folders) {
-			Files.createDirectories(opportunityFolder.resolve(folder));
-		}
-
-		log.info("Created document folder structure at: {}", opportunityFolder);
-	}
-
-	private void cleanupCreatedFolderQuietly(Path projectFolder) {
-		try {
-			if (projectFolder != null && Files.exists(projectFolder)) {
-				try (var stream = Files.walk(projectFolder)) {
-					stream.sorted(Comparator.reverseOrder()).forEach(path -> {
-						try {
-							Files.deleteIfExists(path);
-						} catch (IOException ignored) {
-						}
-					});
-				}
-			}
-		} catch (IOException ex) {
-			log.warn("Failed to clean up project folder {} after failed opportunity creation", projectFolder, ex);
-		}
-	}
 }

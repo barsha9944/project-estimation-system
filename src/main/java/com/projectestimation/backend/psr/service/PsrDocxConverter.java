@@ -10,6 +10,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 import com.projectestimation.backend.common.exception.ProposalFailedException;
+import com.projectestimation.backend.common.storage.GeneratedDocumentCapture;
 import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 
 @Component
@@ -28,6 +29,7 @@ public class PsrDocxConverter {
             String baseFileName,
             Long opportunityId
     ) {
+        Path temporaryWorkspace = null;
 
         try {
 
@@ -35,11 +37,14 @@ public class PsrDocxConverter {
             // PSR STORAGE DIRECTORY
             // ============================================
 
-        	Path storageDir =
-        	        documentStorageService.getDocumentFolder(
-        	                opportunityId,
-        	                "Quality/PSR"
-        	        );
+            boolean captureOutput = GeneratedDocumentCapture.active();
+            Path storageDir;
+            if (captureOutput) {
+                temporaryWorkspace = Files.createTempDirectory("psr-generation-");
+                storageDir = temporaryWorkspace;
+            } else {
+                storageDir = documentStorageService.getDocumentFolder(opportunityId, "Quality/PSR");
+            }
 
             // ============================================
             // SAFE FILE NAME
@@ -94,7 +99,7 @@ public class PsrDocxConverter {
             // MARKDOWN → DOCX
             // ============================================
 
-            if (Files.exists(docxFile)) {
+            if (!captureOutput && Files.exists(docxFile)) {
                 documentStorageService.backupExistingFile(opportunityId, docxFile);
             }
 
@@ -117,7 +122,12 @@ public class PsrDocxConverter {
                             docxFile
                     );
 
-            String relativePath = documentStorageService.toOpportunityRelativePath(opportunityId, docxFile);
+            String relativePath = captureOutput
+                    ? "Quality/PSR/" + safeBaseName + ".docx"
+                    : documentStorageService.toOpportunityRelativePath(opportunityId, docxFile);
+            if (captureOutput) {
+                GeneratedDocumentCapture.capture(opportunityId, relativePath, docxBytes);
+            }
 
             return new ConversionResult(
                     docxBytes,
@@ -130,6 +140,14 @@ public class PsrDocxConverter {
                     "Failed to convert PSR Markdown to DOCX using Pandoc",
                     ex
             );
+        } finally {
+            if (temporaryWorkspace != null) {
+                try (var paths = Files.walk(temporaryWorkspace)) {
+                    paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                        try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+                    });
+                } catch (IOException ignored) { }
+            }
         }
     }
 

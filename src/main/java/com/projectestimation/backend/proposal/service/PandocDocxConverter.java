@@ -31,6 +31,7 @@ public class PandocDocxConverter {
 
 	public ConversionResult convertMarkdownToDocx(String markdown, String baseFileName, String architectureHtml,
 			List<String> processFlowHtmls) {
+		Path workspace = null;
 		try {
 //            Path tempDir = Files.createDirectories(Path.of(pandocProperties.getTempDir()));
 //        	
@@ -50,7 +51,8 @@ public class PandocDocxConverter {
 //
 //            copyProposalImages(imagesDir);
 
-			Path workspace = Files.createDirectories(Path.of(pandocProperties.getTempDir()));
+			Path tempRoot = Files.createDirectories(Path.of(pandocProperties.getTempDir()));
+			workspace = Files.createTempDirectory(tempRoot, "proposal-workspace-");
 
 			String safeBaseName = sanitizeFileName(baseFileName);
 
@@ -80,7 +82,13 @@ public class PandocDocxConverter {
 		} catch (Exception ex) {
 			throw new ProposalFailedException("Failed to convert Markdown to DOCX using Pandoc", ex);
 		} finally {
-//            cleanupTempFiles(baseFileName);
+			if (workspace != null) {
+				try (Stream<Path> paths = Files.walk(workspace)) {
+					paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+						try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+					});
+				} catch (IOException ignored) { }
+			}
 		}
 	}
 

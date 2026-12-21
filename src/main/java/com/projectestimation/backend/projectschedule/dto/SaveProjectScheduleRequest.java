@@ -39,6 +39,8 @@ public class SaveProjectScheduleRequest {
     
     private List<SaveProjectScheduleTaskRequest> tasks;
 
+    private boolean generatedSchedulePending;
+
     public LocalDate getProjectStartDate() {
         return projectStartDate;
     }
@@ -143,6 +145,14 @@ public class SaveProjectScheduleRequest {
 
 	public void setProjectEndDate(LocalDate projectEndDate) {
 		this.projectEndDate = projectEndDate;
+	}
+
+	public boolean isGeneratedSchedulePending() {
+		return generatedSchedulePending;
+	}
+
+	public void setGeneratedSchedulePending(boolean generatedSchedulePending) {
+		this.generatedSchedulePending = generatedSchedulePending;
 	}
     
     

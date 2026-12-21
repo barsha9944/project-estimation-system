@@ -29,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.projectestimation.backend.auth.model.User;
 import com.projectestimation.backend.common.exception.ProjectScheduleFailedException;
 import com.projectestimation.backend.common.exception.ResourceNotFoundException;
+import com.projectestimation.backend.common.storage.GeneratedDocumentCapture;
 import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 import com.projectestimation.backend.estimation.model.EstimationActor;
 import com.projectestimation.backend.estimation.model.EstimationAnalysis;
@@ -284,7 +285,8 @@ return response;
 			Opportunity opportunity = opportunityRepository.findById(opportunityId)
 					.orElseThrow(() -> new ResourceNotFoundException("Opportunity not found."));
 			byte[] excelBytes = projectScheduleExcelExporter.export(request, opportunityId);
-			promotePendingScheduleExcel(opportunityId, opportunity.getOpportunityName(), excelBytes, excelPromotion);
+			promotePendingScheduleExcel(opportunityId, opportunity.getOpportunityName(), excelBytes,
+					request.isGeneratedSchedulePending(), excelPromotion);
 		} catch (Exception ex) {
 			restoreScheduleExcelAfterFailure(excelPromotion, ex);
 			log.error("Failed finalizing Project Schedule Excel before database save for opportunity {}: {}", opportunityId, ex.getMessage(), ex);
@@ -482,6 +484,7 @@ return response;
 	}
 
 	public void discardGeneratedSchedule(Long opportunityId) {
+		if (GeneratedDocumentCapture.active()) return;
 		Opportunity opportunity = opportunityRepository.findById(opportunityId)
 				.orElseThrow(() -> new ResourceNotFoundException("Opportunity not found: " + opportunityId));
 
@@ -1139,6 +1142,11 @@ return response;
 
 	private void savePendingScheduleExcel(Long opportunityId, String opportunityName, byte[] excelBytes)
 	        throws IOException {
+	    if (GeneratedDocumentCapture.active()) {
+	        GeneratedDocumentCapture.capture(opportunityId,
+	                SCHEDULE_FOLDER + "/" + PENDING_SCHEDULE_FILENAME, excelBytes);
+	        return;
+	    }
 	    documentStorageService.getDocumentFolder(opportunityId, SCHEDULE_FOLDER);
 	    String finalFileName = buildFinalScheduleFileName(opportunityName);
 
@@ -1158,7 +1166,7 @@ return response;
 	}
 
 	private void promotePendingScheduleExcel(Long opportunityId, String opportunityName, byte[] excelBytes,
-			ScheduleExcelPromotion promotion) throws IOException {
+			boolean generatedSchedulePending, ScheduleExcelPromotion promotion) throws IOException {
 		documentStorageService.getDocumentFolder(opportunityId, SCHEDULE_FOLDER);
 		String finalFileName = buildFinalScheduleFileName(opportunityName);
 		promotion.finalPath = documentStorageService.resolveStoredFilePath(
@@ -1167,6 +1175,16 @@ return response;
 				opportunityId, SCHEDULE_FOLDER + "/" + TEMP_SCHEDULE_FILENAME);
 		promotion.pendingPath = documentStorageService.resolveStoredFilePath(
 				opportunityId, SCHEDULE_FOLDER + "/" + PENDING_SCHEDULE_FILENAME);
+		if (GeneratedDocumentCapture.active()) {
+			promotion.hadPending = generatedSchedulePending;
+			promotion.hadFinal = false;
+			promotion.relativePath = SCHEDULE_FOLDER + "/" + finalFileName;
+			GeneratedDocumentCapture.capture(opportunityId, promotion.relativePath, excelBytes);
+			promotion.fileHash = documentStorageService.getFileChecksum(opportunityId, promotion.relativePath);
+			promotion.fileLastModified = documentStorageService.getLastModified(opportunityId, promotion.relativePath);
+			promotion.promoted = true;
+			return;
+		}
 		promotion.hadFinal = Files.exists(promotion.finalPath);
 		 promotion.hadPending = Files.exists(promotion.pendingPath);
 

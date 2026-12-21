@@ -92,7 +92,9 @@ public class OpportunityDocumentStorageService {
             }
         }
 
-        Files.createDirectories(opportunityFolder);
+        if (!GeneratedDocumentCapture.active()) {
+            Files.createDirectories(opportunityFolder);
+        }
 
         return opportunityFolder;
     }
@@ -120,7 +122,9 @@ public class OpportunityDocumentStorageService {
             throw new IOException("Invalid document folder path");
         }
 
-        Files.createDirectories(documentFolder);
+        if (!GeneratedDocumentCapture.active()) {
+            Files.createDirectories(documentFolder);
+        }
 
         return documentFolder;
     }
@@ -160,6 +164,12 @@ public class OpportunityDocumentStorageService {
 
         if (!destination.startsWith(documentFolder)) {
             throw new IOException("Invalid document file path");
+        }
+
+        if (GeneratedDocumentCapture.active()) {
+            String relativePath = toOpportunityRelativePath(opportunityId, destination);
+            GeneratedDocumentCapture.capture(opportunityId, relativePath, fileBytes);
+            return destination;
         }
 
         // Write the new content to a temporary file first.
@@ -315,6 +325,8 @@ public class OpportunityDocumentStorageService {
      * Reads all bytes from an existing physical file specified by opportunity-relative path.
      */
     public byte[] readFile(Long opportunityId, String relativePath) throws IOException {
+        byte[] captured = GeneratedDocumentCapture.find(opportunityId, relativePath.replace('\\', '/'));
+        if (captured != null) return captured;
         Path targetPath = resolveStoredFilePath(opportunityId, relativePath);
         if (!Files.exists(targetPath) || !Files.isRegularFile(targetPath)) {
             throw new ResourceNotFoundException("Document file not found: " + relativePath);
@@ -326,6 +338,8 @@ public class OpportunityDocumentStorageService {
      * Opens an InputStream for an existing physical file specified by opportunity-relative path.
      */
     public InputStream openInputStream(Long opportunityId, String relativePath) throws IOException {
+        byte[] captured = GeneratedDocumentCapture.find(opportunityId, relativePath.replace('\\', '/'));
+        if (captured != null) return new java.io.ByteArrayInputStream(captured);
         Path targetPath = resolveStoredFilePath(opportunityId, relativePath);
         if (!Files.exists(targetPath) || !Files.isRegularFile(targetPath)) {
             throw new ResourceNotFoundException("Document file not found: " + relativePath);
@@ -346,6 +360,7 @@ public class OpportunityDocumentStorageService {
      * Returns whether a physical file exists at the opportunity-relative path.
      */
     public boolean exists(Long opportunityId, String relativePath) {
+        if (GeneratedDocumentCapture.find(opportunityId, relativePath.replace('\\', '/')) != null) return true;
         try {
             Path targetPath = resolveStoredFilePath(opportunityId, relativePath);
             return Files.exists(targetPath) && Files.isRegularFile(targetPath);
@@ -358,6 +373,9 @@ public class OpportunityDocumentStorageService {
      * Returns the last modified timestamp of the physical file in LocalDateTime.
      */
     public LocalDateTime getLastModified(Long opportunityId, String relativePath) throws IOException {
+        LocalDateTime capturedModifiedAt = GeneratedDocumentCapture.modifiedAt(
+                opportunityId, relativePath.replace('\\', '/'));
+        if (capturedModifiedAt != null) return capturedModifiedAt;
         Path targetPath = resolveStoredFilePath(opportunityId, relativePath);
         if (!Files.exists(targetPath)) {
             throw new ResourceNotFoundException("Document file not found: " + relativePath);
@@ -370,18 +388,21 @@ public class OpportunityDocumentStorageService {
      * Computes the SHA-256 checksum of the physical file for change detection.
      */
     public String getFileChecksum(Long opportunityId, String relativePath) throws IOException {
+        byte[] captured = GeneratedDocumentCapture.find(opportunityId, relativePath.replace('\\', '/'));
+        if (captured != null) return checksum(captured);
         Path targetPath = resolveStoredFilePath(opportunityId, relativePath);
         if (!Files.exists(targetPath)) {
             throw new ResourceNotFoundException("Document file not found: " + relativePath);
         }
+        return checksum(Files.readAllBytes(targetPath));
+    }
+
+    private String checksum(byte[] content) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] fileBytes = Files.readAllBytes(targetPath);
-            byte[] hashBytes = digest.digest(fileBytes);
+            byte[] hashBytes = digest.digest(content);
             StringBuilder sb = new StringBuilder();
-            for (byte b : hashBytes) {
-                sb.append(String.format("%02x", b));
-            }
+            for (byte b : hashBytes) sb.append(String.format("%02x", b));
             return sb.toString();
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 algorithm not available", e);

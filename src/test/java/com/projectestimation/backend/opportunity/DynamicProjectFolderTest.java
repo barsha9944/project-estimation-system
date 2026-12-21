@@ -24,7 +24,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import com.projectestimation.backend.common.enums.ProposalType;
 import com.projectestimation.backend.common.exception.BadRequestException;
-import com.projectestimation.backend.common.storage.FolderSelectionService;
 import com.projectestimation.backend.common.storage.OpportunityDocumentStorageService;
 import com.projectestimation.backend.estimation.model.EstimationAnalysis;
 import com.projectestimation.backend.estimation.repository.EstimationAnalysisRepository;
@@ -64,8 +63,6 @@ class DynamicProjectFolderTest {
     private SequenceService sequenceService;
     @Mock
     private ProjectTeamRepository projectTeamRepository;
-    @Mock
-    private FolderSelectionService folderSelectionService;
 
     @Mock
     private ProposalRepository proposalRepository;
@@ -103,8 +100,7 @@ class DynamicProjectFolderTest {
                 env,
                 opportunityFileRepository,
                 sequenceService,
-                projectTeamRepository,
-                folderSelectionService
+                projectTeamRepository
         );
 
         proposalService = new ProposalService(
@@ -120,9 +116,7 @@ class DynamicProjectFolderTest {
     }
 
     @Test
-    void testCreateOpportunityWithDialogCreatesProjectFolderAndSubfolders() throws IOException {
-        when(folderSelectionService.selectParentDirectory("Employee Management System"))
-                .thenReturn(Optional.of(selectedParentDir));
+    void testCreateOpportunityPersistsWithoutCreatingServerSideProjectFolder() throws IOException {
         when(sequenceService.getNextValue()).thenReturn(101L);
         when(opportunityRepository.save(any(Opportunity.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -143,83 +137,14 @@ class DynamicProjectFolderTest {
 
         OpportunityResponse response = opportunityService.createOpportunity(request);
 
-        Path expectedRoot = selectedParentDir.resolve("Employee Management System");
+        Path expectedRoot = legacyRoot.resolve("opportunity-101");
         assertEquals(expectedRoot.toString(), response.projectFolderPath());
-        assertTrue(Files.isDirectory(expectedRoot));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Backup")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/RTM")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/MOM")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/PSR")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/Test/Test Case")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/Review")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/CAR")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/DAR")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Quality/QPM")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Baseline/SRS")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Baseline/SDD")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Baseline/PMP")));
-        assertTrue(Files.isDirectory(expectedRoot.resolve("Code")));
+        assertFalse(Files.exists(expectedRoot));
         assertFalse(Files.exists(legacyRoot.resolve("Employee Management System")));
     }
 
     @Test
-    void testDialogCancellationDoesNotCreateFolderOrSaveOpportunity() {
-        when(folderSelectionService.selectParentDirectory("Cancelled Project"))
-                .thenReturn(Optional.empty());
-
-        OpportunityCreateRequest request = new OpportunityCreateRequest(
-                ImplementationType.NEW_DEVELOPMENT,
-                List.of("Web"),
-                List.of("Java"),
-                List.of("Enterprise"),
-                "Cancelled Project",
-                "Acme Corp",
-                "Summary",
-                Priority.MEDIUM,
-                null,
-                List.of("Core"),
-                null,
-                null
-        );
-
-        assertThrows(BadRequestException.class, () -> opportunityService.createOpportunity(request));
-        assertFalse(Files.exists(selectedParentDir.resolve("Cancelled Project")));
-        verify(opportunityRepository, never()).save(any());
-        verify(sequenceService, never()).getNextValue();
-    }
-
-    @Test
-    void testDuplicateFolderRejectedAndDbFailureCleansUpCreatedFolder() throws IOException {
-        Path existingDir = Files.createDirectories(selectedParentDir.resolve("Existing Project"));
-        Path markerFile = existingDir.resolve("keep.txt");
-        Files.writeString(markerFile, "important");
-
-        when(folderSelectionService.selectParentDirectory("Existing Project"))
-                .thenReturn(Optional.of(selectedParentDir));
-
-        OpportunityCreateRequest duplicateReq = new OpportunityCreateRequest(
-                ImplementationType.NEW_DEVELOPMENT, List.of("Web"), List.of("Java"), List.of("Enterprise"),
-                "Existing Project", "Acme Corp", "Summary", Priority.LOW, null, List.of("Core"), null, null
-        );
-        assertThrows(BadRequestException.class, () -> opportunityService.createOpportunity(duplicateReq));
-        assertTrue(Files.exists(markerFile));
-
-        // DB failure cleanup
-        when(folderSelectionService.selectParentDirectory("Rollback Project"))
-                .thenReturn(Optional.of(selectedParentDir));
-        when(sequenceService.getNextValue()).thenReturn(102L);
-        when(opportunityRepository.save(any())).thenThrow(new RuntimeException("DB connection lost"));
-
-        OpportunityCreateRequest rollbackReq = new OpportunityCreateRequest(
-                ImplementationType.NEW_DEVELOPMENT, List.of("Web"), List.of("Java"), List.of("Enterprise"),
-                "Rollback Project", "Acme Corp", "Summary", Priority.LOW, null, List.of("Core"), null, null
-        );
-        assertThrows(RuntimeException.class, () -> opportunityService.createOpportunity(rollbackReq));
-        assertFalse(Files.exists(selectedParentDir.resolve("Rollback Project")));
-    }
-
-    @Test
-    void testRequirementFileMovedFromStagingIntoSelectedProjectFolder() throws IOException {
+    void testRequirementFileRemainsInConfiguredServerStorage() throws IOException {
         Path stagedFile = stagingDir.resolve("Opportunity_req_123.docx");
         Files.writeString(stagedFile, "dummy requirement content");
 
@@ -232,8 +157,6 @@ class DynamicProjectFolderTest {
                 .isActive(true)
                 .build();
 
-        when(folderSelectionService.selectParentDirectory("Uploaded Req Project"))
-                .thenReturn(Optional.of(selectedParentDir));
         when(sequenceService.getNextValue()).thenReturn(103L);
         when(opportunityFileRepository.findById("file-1")).thenReturn(Optional.of(stagedEntity));
         when(opportunityRepository.save(any(Opportunity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -253,16 +176,16 @@ class DynamicProjectFolderTest {
         );
 
         OpportunityResponse res = opportunityService.createOpportunity(req);
-        Path expectedDest = selectedParentDir
-                .resolve("Uploaded Req Project")
+        Path expectedDest = legacyRoot
+                .resolve("opportunity-103")
                 .resolve("uploaded_files")
                 .resolve("Opportunity_req_123.docx");
 
         assertTrue(Files.exists(expectedDest));
         assertFalse(Files.exists(stagedFile));
-        assertEquals(selectedParentDir.resolve("Uploaded Req Project").resolve("uploaded_files").toString(),
+        assertEquals(legacyRoot.resolve("opportunity-103").resolve("uploaded_files").toString(),
                 stagedEntity.getStoredLocation());
-        assertEquals(selectedParentDir.resolve("Uploaded Req Project").toString(), res.projectFolderPath());
+        assertEquals(legacyRoot.resolve("opportunity-103").toString(), res.projectFolderPath());
     }
 
     @Test
