@@ -21,7 +21,7 @@ public class Dar {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
+    @Column(nullable = false)
     private Long opportunityId;
 
     @Column(nullable = false)
@@ -51,6 +51,12 @@ public class Dar {
 
     @Column(name = "file_last_modified")
     private LocalDateTime fileLastModified;
+
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
 
     private LocalDateTime createdAt;
 
@@ -162,5 +168,21 @@ public class Dar {
 
     public void setFileLastModified(LocalDateTime fileLastModified) {
         this.fileLastModified = fileLastModified;
+    }
+
+    public String getRecordStatus() {
+        return recordStatus;
+    }
+
+    public void setRecordStatus(String recordStatus) {
+        this.recordStatus = recordStatus;
+    }
+
+    public Integer getVersionNumber() {
+        return versionNumber;
+    }
+
+    public void setVersionNumber(Integer versionNumber) {
+        this.versionNumber = versionNumber;
     }
 }

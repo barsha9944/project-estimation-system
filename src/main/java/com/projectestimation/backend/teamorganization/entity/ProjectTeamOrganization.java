@@ -10,7 +10,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -18,13 +17,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
-@Table(
-        name = "project_team_organizations",
-        uniqueConstraints = @UniqueConstraint(
-                name = "uk_project_team_org_opportunity",
-                columnNames = "opportunity_id"
-        )
-)
+@Table(name = "project_team_organizations")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -36,7 +29,7 @@ public class ProjectTeamOrganization {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "opportunity_id", nullable = false, unique = true)
+    @Column(name = "opportunity_id", nullable = false)
     private Long opportunityId;
 
     @Column(name = "file_name", nullable = false)
@@ -53,6 +46,14 @@ public class ProjectTeamOrganization {
 
     @Column(name = "file_last_modified")
     private LocalDateTime fileLastModified;
+
+    @Column(name = "record_status", length = 20)
+    @Builder.Default
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    @Builder.Default
+    private Integer versionNumber = 1;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

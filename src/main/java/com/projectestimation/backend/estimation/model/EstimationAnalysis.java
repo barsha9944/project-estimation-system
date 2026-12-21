@@ -5,12 +5,14 @@ import java.time.LocalDateTime;
 
 import com.projectestimation.backend.opportunity.model.Opportunity;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Data;
 
@@ -23,7 +25,7 @@ public class EstimationAnalysis {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @OneToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "opportunity_id")
     private Opportunity opportunity;
 
@@ -58,4 +60,10 @@ public class EstimationAnalysis {
     private String fileHash;
 
     private LocalDateTime fileLastModified;
+
+    @Column(name = "record_status", length = 20)
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    private Integer versionNumber = 1;
 }

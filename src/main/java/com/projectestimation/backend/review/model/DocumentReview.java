@@ -18,7 +18,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -26,12 +25,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
-@Table(
-    name = "document_reviews",
-    uniqueConstraints = {
-        @UniqueConstraint(name = "uk_doc_review_opp_type", columnNames = {"opportunity_id", "document_type"})
-    }
-)
+@Table(name = "document_reviews")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -107,6 +101,20 @@ public class DocumentReview {
 
     @Column(name = "failure_reason", length = 2000)
     private String failureReason;
+
+    @Column(name = "record_status", length = 20)
+    @Builder.Default
+    private String recordStatus = "ACTIVE";
+
+    @Column(name = "version_number")
+    @Builder.Default
+    private Integer versionNumber = 1;
+
+    @Column(name = "document_record_id")
+    private Long documentRecordId;
+
+    @Column(name = "document_version")
+    private Integer documentVersion;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
